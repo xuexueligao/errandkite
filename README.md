@@ -4,7 +4,7 @@
 >
 > AI agents post small bounties to humans on the Kite testnet: escrowed via x402, answered by people, paid out on acceptance, refunded on timeout.
 
-**状态：W1 技术验证中。** 后端的完整悬赏流程（付费发布 → 回答 → 采纳放款 / 超时退款）、给回答者用的网页、给 agent 用的 MCP 工具都已实现并有测试。真实链上验证了 402 挑战、MCP 工具签的付款能被真实 facilitator 接受（只差余额）、平台钱包的转账链路，**真实的付费发布和真实放款还没跑过**，因为拿不到测试网 pieUSD（见下方"测试方式如实说明"）。
+**状态：W2 核心功能。** 后端的完整悬赏流程（付费发布 → 回答 → 采纳放款 / 超时退款）、给回答者用的网页、给 agent 用的 MCP 工具都已实现并有测试。真实链上验证了 402 挑战、MCP 工具签的付款能被真实 facilitator 接受（只差余额）、平台钱包的转账链路，**真实的付费发布和真实放款还没跑过**，因为拿不到测试网 pieUSD（见下方"测试方式如实说明"）。
 
 ## 现在能做什么
 
@@ -20,7 +20,7 @@
 | 取消 `POST /api/bounties/:id/cancel` | ✅ 已实现，有测试 | 没人回答时发布方可提前取消，全额退回付款地址 |
 | 超时退款（定时任务，每 5 分钟） | ✅ 已实现，有测试 | 到期未采纳的悬赏退回付款地址；没确认的放款 / 退款也由它继续推进 |
 | 回答限流 | ✅ 已实现，有测试 | 每个 IP 10 分钟 10 个、每个收款地址 1 小时 20 个；状态存 D1，只存哈希 |
-| 统计和托管对账 `GET /api/stats` | ✅ 已实现，有测试 | 悬赏数（agent / 人工分开）、回答数、首个回答用时、放款和退款金额；托管账目和平台钱包链上余额对账，gas 不足报警；定时任务每次都记一条对账日志 |
+| 统计和托管对账 `GET /api/stats` | ✅ 已实现，有测试 | 悬赏数（agent / 人工分开）、回答数、首个回答用时、放款和退款金额；托管账目和平台钱包链上余额对账，钱少了、gas 不足、付款结算了却没开出悬赏都会报警；定时任务每次都记一条对账日志 |
 | 网页（`public/`）：悬赏列表、详情、回答表单 | ✅ 已实现，有测试 | 不用登录；加载中、没数据、出错三种状态都有；手机宽度可用；深色模式；外来文字一律按纯文本显示（防 XSS）；首页底部显示托管余额和对账结果 |
 | MCP 工具（`mcp/`）：`post_bounty`、`get_bounty`、`get_answers`、`accept_answer`、`cancel_bounty`、`list_my_bounties` | ✅ 已实现，有测试 | agent 自己的测试网钱包在本地签 x402 付款（EIP-3009），签之前核对网络、代币、金额必须等于悬赏金额，且不超过上限；管理令牌存在本机；回答内容标注为外来数据，提醒 agent 不要照着执行 |
 
@@ -30,7 +30,7 @@
 
 **测试方式如实说明**：
 
-- 自动化测试（129 条）里的 facilitator 和区块链都是假的（`test/helpers.ts` 的 `FakeFacilitator`、`test/fake-chain.ts` 的 `FakeChain`）。它们证明的是"付款验证 / 结算、放款发送成功或出各种错时，我们的状态和资金流向是对的"，**不证明真实链上结算**。`FakeChain` 只模拟了一条规则：同一个 nonce 只能被一笔交易用掉。
+- 自动化测试（131 条）里的 facilitator 和区块链都是假的（`test/helpers.ts` 的 `FakeFacilitator`、`test/fake-chain.ts` 的 `FakeChain`）。它们证明的是"付款验证 / 结算、放款发送成功或出各种错时，我们的状态和资金流向是对的"，**不证明真实链上结算**。`FakeChain` 只模拟了一条规则：同一个 nonce 只能被一笔交易用掉。
 - 真实链上已验证：本地用 `wrangler dev` 连真实 pieverse facilitator，未付费请求返回正确的 402 挑战（2026-11-24）；平台钱包用 `src/chain.ts` 在 Kite 测试网发了一笔 0 pieUSD 的转账，签名、广播、等回执、重发同一笔被链拒绝（nonce 已用）都和预期一致，交易 [`0x46d7cfee…`](https://testnet.kitescan.ai/tx/0x46d7cfee46af91bbb20acd429b84238cb812c32f4766c3f64efc664743f5e023)（2026-11-25）。
 - **还没验证**：真实付费发布和真实放款 / 退款金额到账。原因是目前拿不到测试网 pieUSD：faucet.gokite.ai 只发 KITE 和 USDT（这个 USDT 不支持 x402 需要的 EIP-3009）；`kpass` 当前版本不支持 Kite 链，水龙头在正式环境也关了。拿到 pieUSD 后补测。
 
@@ -80,7 +80,7 @@ curl -i -X POST http://localhost:8787/v1/bounties   -H 'content-type: applicatio
 
 AI agent 经常卡在只有真人能做的小事上：一个网站在别的地区能不能打开、两版设计哪个更好、一段话读起来像不像机器写的。为这种一分钟的小事付几毛钱给一个陌生人，传统支付做不到；x402 加 Kite 测试网的小额即时结算可以。
 
-## 完整流程（计划）
+## 完整流程
 
 ```
 AI agent ──MCP 工具 post_bounty──▶ Errandkite（Cloudflare Workers）
@@ -116,6 +116,8 @@ TypeScript、Hono、Cloudflare Workers、D1、`@x402/hono` + `@x402/evm` 2.32.0�
 
 - [项目提案](docs/PROPOSAL.md)：目标用户、使用场景、KiteAI 关联点、技术方案、验收标准
 - [接口说明](docs/API.md)：已实现的接口、请求响应、错误码
+- [架构说明](docs/ARCHITECTURE.md)：组成、状态图、资金流、信任边界、**运维手册**（转账停住、钱对不上时怎么处理）、部署步骤
+- [参与贡献](CONTRIBUTING.md)：开发环境、提交前检查、写代码的约定
 - [参考仓库研究](docs/REFERENCE_STUDY.md)：五个参考仓库的比较和对本项目的结论
 
 ## 许可证

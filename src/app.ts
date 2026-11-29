@@ -263,7 +263,7 @@ export function createApp(deps: AppDeps = {}) {
     } catch (err) {
       console.error(JSON.stringify({ event: "escrow_reader_error", message: (err as Error).message }));
     }
-    const [usage, escrow] = await Promise.all([usageStats(c.env.DB), escrowReport(c.env.DB, reader)]);
+    const [usage, escrow] = await Promise.all([usageStats(c.env.DB), escrowReport(c.env.DB, reader, at)]);
     const body = {
       network: config.chain.network,
       asset: config.chain.assetAddress,

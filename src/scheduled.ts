@@ -23,6 +23,8 @@ export interface SweepReport {
   outcomes: Record<string, TransferOutcome>;
   escrow: EscrowStatus;
   gasLow: boolean | null;
+  /** pending_payment rows past the grace period; an operator should check each one. */
+  stalePending: number;
   prunedRateHits: number;
 }
 
@@ -60,13 +62,15 @@ export async function sweep(env: Env, deps: SweepDeps = {}): Promise<SweepReport
   } catch (err) {
     console.error(JSON.stringify({ event: "escrow_reader_error", message: (err as Error).message }));
   }
-  const report = await escrowReport(env.DB, reader);
+  const report = await escrowReport(env.DB, reader, now());
   const escrow = escrowView(report, config.chain.assetDecimals);
   const gasLow = report.gasWei === null ? null : report.gasWei < LOW_GAS_WEI;
+  const stalePending = report.stalePending.count;
   // "short" means money is missing and needs an operator; a low gas balance stops payouts.
-  const level = report.status === "short" || gasLow ? "error" : report.status === "ok" ? "log" : "warn";
-  console[level](JSON.stringify({ event: "escrow_check", ...escrow }));
+  // A stale pending payment may be money received for a bounty that never opened.
+  const level = report.status === "short" || gasLow ? "error" : report.status === "ok" && stalePending === 0 ? "log" : "warn";
+  console[level](JSON.stringify({ event: "escrow_check", ...escrow, ...(stalePending ? { stale_pending_ids: report.stalePending.ids } : {}) }));
 
   console.log(JSON.stringify({ event: "sweep", expired, outcomes, escrow: report.status, prunedRateHits }));
-  return { expired, outcomes, escrow: report.status, gasLow, prunedRateHits };
+  return { expired, outcomes, escrow: report.status, gasLow, stalePending, prunedRateHits };
 }

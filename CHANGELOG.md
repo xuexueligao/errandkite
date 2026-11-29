@@ -5,6 +5,9 @@
 ## [Unreleased]
 
 ### Added
+- 对账能发现"付款结算了却没开出悬赏"的情况（2026-11-29）：请求如果在付款结算之后、悬赏写成 `open` 之前中断，这条记录会一直停在 `pending_payment`，钱已进托管钱包，但原来的对账只在钱包余额少于欠款时报警，钱多出来时不会提示。现在 `/api/stats` 和定时任务多报两项：`surplus`（钱包比托管欠款多出的金额）和 `stale_pending_payments`（超过 10 分钟仍是 `pending_payment` 的悬赏数）；定时任务日志附上这些悬赏的 ID（最多 20 个）并用 warn 级别。这些记录不会被自动修改，处理步骤见 `docs/ARCHITECTURE.md` 运维手册
+- 2 条新测试（共 131 条）：模拟请求中断后留下的 `pending_payment`，宽限期内不报、超过后报出且记录保持原样，ID 不出现在公开接口里；余额读不到时 `surplus` 为 null
+- 文档：`docs/ARCHITECTURE.md`（组成、状态图、资金流、不重复付款、信任边界、运维手册、部署步骤）、`CONTRIBUTING.md`
 - MCP 工具（`mcp/server.ts`，stdio，Node 22.18+ 直接运行）：`post_bounty`、`get_bounty`、`get_answers`、`accept_answer`、`cancel_bounty`、`list_my_bounties`
 - `mcp/client.ts`：用官方 x402 SDK（`@x402/core/client` + `@x402/evm/exact/client`）在本地签 EIP-3009 付款；签名前核对网络、代币、方案和金额（必须等于悬赏金额），SDK 花费上限设为该金额，另有客户端总上限 `ERRANDKITE_MAX_REWARD_USD`；管理令牌存本机文件（600 权限）；`get_answers` 结果标注回答为外来数据
 - 依赖：`@modelcontextprotocol/sdk` 1.32.2、`zod` 4.6.6

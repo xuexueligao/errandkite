@@ -1,6 +1,6 @@
 # API
 
-> 只列出**已实现**的接口。还没做的（MCP 工具）见 [PROPOSAL.md](PROPOSAL.md) 5.4 节。
+> 只列出**已实现**的 HTTP 接口。给 agent 用的 MCP 工具见 [README](../README.md#给-agent-用mcp-工具)，整体结构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 所有响应都是 JSON。错误统一是：
 
@@ -161,6 +161,8 @@
     "held": { "units": "100000000000000000", "usd": "0.1" },
     "in_flight": { "units": "0", "usd": "0" },
     "wallet_balance": { "units": "100000000000000000", "usd": "0.1" },
+    "surplus": { "units": "0", "usd": "0" },
+    "stale_pending_payments": 0,
     "gas_balance_wei": "499731103113000000",
     "gas_low": false
   }
@@ -174,6 +176,8 @@
   - `settling`：差额不超过 `in_flight`（已签名、可能已上链但还没记账的放款或退款），定时任务会补上
   - `short`：钱少了，需要人工处理
   - `unknown`：链上余额没读到（RPC 超时等）
+- `surplus`：钱包里比 `held` 多出来的钱，正常是 0；余额没读到时为 `null`。大于 0 说明有一笔付款结算了却没有对应的公开悬赏（见下一条），或者有人直接往钱包转了 pieUSD
+- `stale_pending_payments`：建好超过 10 分钟仍是 `pending_payment` 的悬赏数。付款挑战只给 120 秒，超过 10 分钟还在这个状态，说明请求在"结算成功"和"写成 open"之间中断了，钱可能已经到账。**不会自动处理**，处理方法见 [ARCHITECTURE.md](ARCHITECTURE.md#运维手册)；ID 只写在定时任务日志里，不对外公开
 - `gas_low`：钱包的 KITE 少于 0.01，放款和退款可能付不起 gas
 - 每个 Worker 实例缓存 30 秒（`Cache-Control: public, max-age=30`），因为要读两次 RPC
 
@@ -182,7 +186,7 @@
 1. `open` / `answered` 且已过 `expires_at` 的悬赏 → `refunding`，退款对象是 `payer`
 2. 推进所有 `accepting` / `refunding` 的转账，每次最多 10 个
 3. 删除一天以前的限流记录
-4. 托管对账：和 `/api/stats` 的 `escrow` 同样的检查，每次都写一条 `escrow_check` 日志；`short` 或 `gas_low` 用 error 级别，`settling` / `unknown` 用 warn 级别
+4. 托管对账：和 `/api/stats` 的 `escrow` 同样的检查，每次都写一条 `escrow_check` 日志；`short` 或 `gas_low` 用 error 级别，`settling` / `unknown` 或有 `stale_pending_payments` 时用 warn 级别（后者附 `stale_pending_ids`，最多 20 个）
 
 ### 转账怎么保证只到账一次
 

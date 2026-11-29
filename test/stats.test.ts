@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { unitsToDecimal } from "../src/money.js";
 import { ANSWER_LIMITS, RATE_HIT_RETENTION_SECONDS } from "../src/ratelimit.js";
-import { escrowLedger } from "../src/ledger.js";
+import { escrowLedger, PENDING_PAYMENT_GRACE_SECONDS } from "../src/ledger.js";
 import { FakeChain } from "./fake-chain.js";
 import { FakeEscrow, makeApp, paymentHeaderFor, postJson } from "./helpers.js";
 
@@ -166,6 +166,58 @@ describe("cron escrow check", () => {
     app.escrow!.token = 0n;
     app.escrow!.gas = 0n;
     expect(await app.runSweep()).toMatchObject({ escrow: "short", gasLow: true });
+  });
+});
+
+describe("payments that may have settled without opening a bounty", () => {
+  /** A request that wrote its pending row, then died before the final update (for example the isolate was killed). */
+  const insertPending = (id: string, createdAt: number) =>
+    env.DB.prepare(
+      `INSERT INTO bounties (id, status, question, reward_usd, reward_units, network, asset, source, manage_token_hash, created_at, expires_at, updated_at)
+       VALUES (?, 'pending_payment', 'q', '0.10', ?, 'eip155:2368', '0x38129cf4CE5E183eFF248F42A7D345Bb1B47621A', 'agent', 'h', ?, ?, ?)`,
+    )
+      .bind(id, TENTH.toString(), createdAt, createdAt + TTL, createdAt)
+      .run();
+
+  it("reports the extra money and the stale row, and leaves the row for an operator", async () => {
+    const app = makeApp();
+    await postBounty(app);
+    await insertPending("bty_crashed", app.clock.now);
+    // The crashed request's payment did land: the wallet holds 0.2 but only 0.1 is owed.
+    app.escrow!.token = 2n * TENTH;
+
+    // The surplus is a plain balance comparison and shows at once. The row may
+    // still be settling within the grace period, so it is not called stale yet.
+    expect((await stats(app)).escrow).toMatchObject({ status: "ok", surplus: { usd: "0.1" }, stale_pending_payments: 0 });
+    expect(await app.runSweep()).toMatchObject({ stalePending: 0 });
+
+    app.clock.now += PENDING_PAYMENT_GRACE_SECONDS;
+    const warnings: string[] = [];
+    const warn = console.warn;
+    console.warn = (line: string) => void warnings.push(line);
+    try {
+      expect(await app.runSweep()).toMatchObject({ escrow: "ok", stalePending: 1 });
+    } finally {
+      console.warn = warn;
+    }
+    const check = warnings.map((line) => JSON.parse(line)).find((entry) => entry.event === "escrow_check");
+    expect(check).toMatchObject({ status: "ok", surplus: { usd: "0.1" }, stale_pending_payments: 1, stale_pending_ids: ["bty_crashed"] });
+
+    const body = await stats(app);
+    expect(body.escrow).toMatchObject({ surplus: { usd: "0.1" }, stale_pending_payments: 1 });
+    expect(JSON.stringify(body)).not.toContain("bty_crashed"); // ids stay in the operator log
+    expect(body.bounties.total).toBe(1);
+    const row = await env.DB.prepare("SELECT status FROM bounties WHERE id = 'bty_crashed'").first<{ status: string }>();
+    expect(row!.status).toBe("pending_payment");
+  });
+
+  it("has no surplus when the balance is unknown, and none when the books balance", async () => {
+    const app = makeApp();
+    await postBounty(app);
+    app.escrow!.token = TENTH;
+    expect((await stats(app)).escrow).toMatchObject({ surplus: { units: "0" }, stale_pending_payments: 0 });
+    app.escrow!.token = new Error("rpc down");
+    expect((await stats(app)).escrow).toMatchObject({ status: "unknown", surplus: null });
   });
 });
 

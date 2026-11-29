@@ -1,6 +1,6 @@
 import type { EscrowReader } from "./chain.js";
 import { PUBLIC_STATUSES, type BountyStatus } from "./db.js";
-import { checkEscrow, escrowLedger, LOW_GAS_WEI, type EscrowLedger, type EscrowStatus } from "./ledger.js";
+import { checkEscrow, escrowLedger, escrowSurplus, LOW_GAS_WEI, stalePendingPayments, type EscrowLedger, type EscrowStatus } from "./ledger.js";
 import { unitsToDecimal } from "./money.js";
 
 export interface EscrowReport {
@@ -8,10 +8,12 @@ export interface EscrowReport {
   walletUnits: bigint | null;
   gasWei: bigint | null;
   status: EscrowStatus;
+  /** Payments that may have settled without opening a bounty; see PENDING_PAYMENT_GRACE_SECONDS. */
+  stalePending: { count: number; ids: string[] };
 }
 
 /** The books from the database, checked against the wallet's on-chain balance. */
-export async function escrowReport(db: D1Database, reader: EscrowReader | null): Promise<EscrowReport> {
+export async function escrowReport(db: D1Database, reader: EscrowReader | null, now: number): Promise<EscrowReport> {
   const settle = async (read: (() => Promise<bigint>) | undefined, what: string) => {
     if (!read) return null;
     try {
@@ -21,12 +23,13 @@ export async function escrowReport(db: D1Database, reader: EscrowReader | null):
       return null;
     }
   };
-  const [ledger, walletUnits, gasWei] = await Promise.all([
+  const [ledger, walletUnits, gasWei, stalePending] = await Promise.all([
     escrowLedger(db),
     settle(reader ? () => reader.tokenBalance() : undefined, "token_balance"),
     settle(reader ? () => reader.gasBalance() : undefined, "gas_balance"),
+    stalePendingPayments(db, now),
   ]);
-  return { ledger, walletUnits, gasWei, status: checkEscrow(ledger, walletUnits) };
+  return { ledger, walletUnits, gasWei, status: checkEscrow(ledger, walletUnits), stalePending };
 }
 
 /** JSON view: bigints as strings, plus decimal amounts for people. */
@@ -41,6 +44,8 @@ export function escrowView(report: EscrowReport, decimals: number) {
     held: amount(ledger.held),
     in_flight: amount(ledger.inFlight),
     wallet_balance: amount(report.walletUnits),
+    surplus: amount(escrowSurplus(ledger, report.walletUnits)),
+    stale_pending_payments: report.stalePending.count,
     gas_balance_wei: report.gasWei?.toString() ?? null,
     gas_low: report.gasWei === null ? null : report.gasWei < LOW_GAS_WEI,
   };
