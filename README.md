@@ -30,7 +30,7 @@
 
 **测试方式如实说明**：
 
-- 自动化测试（131 条）里的 facilitator 和区块链都是假的（`test/helpers.ts` 的 `FakeFacilitator`、`test/fake-chain.ts` 的 `FakeChain`）。它们证明的是"付款验证 / 结算、放款发送成功或出各种错时，我们的状态和资金流向是对的"，**不证明真实链上结算**。`FakeChain` 只模拟了一条规则：同一个 nonce 只能被一笔交易用掉。
+- 自动化测试（134 条）里的 facilitator 和区块链都是假的（`test/helpers.ts` 的 `FakeFacilitator`、`test/fake-chain.ts` 的 `FakeChain`）。它们证明的是"付款验证 / 结算、放款发送成功或出各种错时，我们的状态和资金流向是对的"，**不证明真实链上结算**。`FakeChain` 只模拟了一条规则：同一个 nonce 只能被一笔交易用掉。
 - 真实链上已验证：本地用 `wrangler dev` 连真实 pieverse facilitator，未付费请求返回正确的 402 挑战（2026-11-24）；平台钱包用 `src/chain.ts` 在 Kite 测试网发了一笔 0 pieUSD 的转账，签名、广播、等回执、重发同一笔被链拒绝（nonce 已用）都和预期一致，交易 [`0x46d7cfee…`](https://testnet.kitescan.ai/tx/0x46d7cfee46af91bbb20acd429b84238cb812c32f4766c3f64efc664743f5e023)（2026-11-25）。
 - **还没验证**：真实付费发布和真实放款 / 退款金额到账。原因是目前拿不到测试网 pieUSD：faucet.gokite.ai 只发 KITE 和 USDT（这个 USDT 不支持 x402 需要的 EIP-3009）；`kpass` 当前版本不支持 Kite 链，水龙头在正式环境也关了。拿到 pieUSD 后补测。
 
@@ -66,6 +66,7 @@ npm run db:seed:local      # 可选：写入两条演示悬赏，用来看网页
 npm run dev                # 网页 http://localhost:8787
 npm run typecheck
 npm test                   # 在 Workers 运行环境（Miniflare）里跑，含本地 D1
+npm run registry:check     # 用官方目录的规则检查 registry/service.yaml
 ```
 
 试一下（未付费，应返回 402，响应头 `PAYMENT-REQUIRED` 是 base64 编码的付款要求）：
@@ -98,7 +99,7 @@ AI agent ──MCP 工具 post_bounty──▶ Errandkite（Cloudflare Workers�
 | 发布悬赏走 x402，在 Kite 测试网（`eip155:2368`）用 pieUSD 结算 | `src/app.ts`（`@x402/hono` 付费中间件 + 按悬赏金额定价）、`src/kite.ts`（官方模板原样复用）；测试 `test/bounties.test.ts` | 402 挑战已实现并实测；真实结算待测 |
 | 采纳后在 Kite 测试网向回答者转账，超时退回付款方 | `src/transfers.ts`（不重复付款的状态机）、`src/chain.ts`（viem 签名 pieUSD 转账）、`src/scheduled.ts`（定时任务）；测试 `test/lifecycle.test.ts` | 已实现；转账链路在测试网实测过（0 金额），真实金额待 pieUSD |
 | 用 Kite Passport（`kpass`）作为 agent 的付款方 | 端到端测试 | 受阻：`kpass` 6.13.9 不支持 Kite 链（文档原话 "Kite Chain is not a Passport chain"），改用自写的 x402 付款脚本 |
-| 登记到 `gokite-ai/kite-x402-services` 服务目录 | `service.yaml` | 未开始 |
+| 登记到 `gokite-ai/kite-x402-services` 服务目录 | `registry/service.yaml` + `registry/README.md`（登记 PR 时放进 `services/errandkite/`） | 清单已写好，状态 `draft`；`npm run registry:check` 用官方 schema 和官方 CI 的规则检查（2026-11-30 也用官方 `validate.mjs` 实跑通过），`test/registry.test.ts` 保证清单里的网络、收款地址、价格、示例请求和运行中的代码一致；部署并真实付款一次后改成 `testnet` 再提交登记 PR |
 
 ## 技术栈
 

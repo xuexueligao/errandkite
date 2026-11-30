@@ -5,6 +5,10 @@
 ## [Unreleased]
 
 ### Added
+- 服务目录登记清单（2026-11-30）：`registry/service.yaml` 和 `registry/README.md`，就是给 `gokite-ai/kite-x402-services` 提登记 PR 时放进 `services/errandkite/` 的两个文件。状态先写 `draft`，官方规则要求部署上线并真实付款一次后才能改成 `testnet`
+- `npm run registry:check`（CI 也会跑）：用官方 schema（`registry/service.schema.json`，原样复制自 893a275）和官方 CI 在 schema 之外的规则检查清单；同一份清单也用官方 `scripts/validate.mjs` 实跑通过
+- 3 条新测试（共 134 条，`test/registry.test.ts`）：清单里的网络、收款地址和 `wrangler.jsonc` 一致；价格等于最低悬赏；示例请求能通过校验，并且服务器真的为它返回 0.01 pieUSD 的 402。把清单价格改成 0.02 时有 2 条测试失败，所以代码和清单不一致时会被发现
+- 开发依赖：`ajv` 8.17.1、`ajv-formats` 3.0.1、`yaml` 2.8.1（和官方目录仓库用的同一组）
 - 对账能发现"付款结算了却没开出悬赏"的情况（2026-11-29）：请求如果在付款结算之后、悬赏写成 `open` 之前中断，这条记录会一直停在 `pending_payment`，钱已进托管钱包，但原来的对账只在钱包余额少于欠款时报警，钱多出来时不会提示。现在 `/api/stats` 和定时任务多报两项：`surplus`（钱包比托管欠款多出的金额）和 `stale_pending_payments`（超过 10 分钟仍是 `pending_payment` 的悬赏数）；定时任务日志附上这些悬赏的 ID（最多 20 个）并用 warn 级别。这些记录不会被自动修改，处理步骤见 `docs/ARCHITECTURE.md` 运维手册
 - 2 条新测试（共 131 条）：模拟请求中断后留下的 `pending_payment`，宽限期内不报、超过后报出且记录保持原样，ID 不出现在公开接口里；余额读不到时 `surplus` 为 null
 - 文档：`docs/ARCHITECTURE.md`（组成、状态图、资金流、不重复付款、信任边界、运维手册、部署步骤）、`CONTRIBUTING.md`

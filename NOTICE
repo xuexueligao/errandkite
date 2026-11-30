@@ -7,3 +7,7 @@ Apache License, Version 2.0:
 
   src/kite.ts  copied unchanged from templates/typescript-express/src/kite.ts
                at commit 893a275
+  registry/service.schema.json
+               copied unchanged from schema/service.schema.json at commit 893a275
+  scripts/check-registry.mjs
+               applies the same rules as scripts/validate.mjs at commit 893a275

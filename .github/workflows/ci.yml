@@ -20,5 +20,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Catalog manifest passes the kite-x402-services checks
+        run: npm run registry:check
       - name: Bundle the Worker without deploying
         run: npx wrangler deploy --dry-run --outdir dist
