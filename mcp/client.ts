@@ -8,6 +8,13 @@ import type { ClientEvmSigner } from "@x402/evm";
 export const KITE_TESTNET = "eip155:2368";
 export const PIEUSD = "0x38129cf4CE5E183eFF248F42A7D345Bb1B47621A";
 const PIEUSD_DECIMALS = 18;
+/** pieUSD's own EIP-712 domain. The SDK signs with whatever name/version the challenge's extra names. */
+export const PIEUSD_DOMAIN = { name: "pieUSD", version: "1" } as const;
+/**
+ * The longest authorization this client signs. The SDK sets validBefore to now + maxTimeoutSeconds,
+ * so a refused payment stays settleable for that long. Errandkite asks for 120 seconds.
+ */
+export const MAX_AUTHORIZATION_SECONDS = 600;
 
 /** What the agent keeps for each bounty it posted. The manage token is the only proof of ownership. */
 export interface SavedBounty {
@@ -128,7 +135,8 @@ export class ErrandkiteClient {
 
   /**
    * Checks the 402 challenge before signing anything: it must ask for pieUSD
-   * on the Kite testnet, exactly the reward, and no more than the cap.
+   * on the Kite testnet, exactly the reward (already capped by the caller),
+   * under pieUSD's own EIP-712 domain, with a short validity window.
    */
   private pickRequirement(required: PaymentRequired, rewardUnits: bigint): PaymentRequirements {
     const match = required.accepts.find(
@@ -137,6 +145,19 @@ export class ErrandkiteClient {
     if (!match) throw new ErrandkiteError("The server did not offer a pieUSD payment on the Kite testnet; nothing was paid.");
     if (BigInt(match.amount) !== rewardUnits) {
       throw new ErrandkiteError(`The server asked for ${match.amount} base units but the reward is ${rewardUnits}; nothing was paid.`);
+    }
+    // A wrong domain yields a signature the token contract always rejects.
+    const extra = (match.extra ?? {}) as { name?: unknown; version?: unknown };
+    if (extra.name !== PIEUSD_DOMAIN.name || extra.version !== PIEUSD_DOMAIN.version) {
+      throw new ErrandkiteError(
+        `The server named EIP-712 domain ${JSON.stringify(extra.name)} version ${JSON.stringify(extra.version)}, not pieUSD's "${PIEUSD_DOMAIN.name}" version "${PIEUSD_DOMAIN.version}"; nothing was paid.`,
+      );
+    }
+    const seconds = match.maxTimeoutSeconds;
+    if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > MAX_AUTHORIZATION_SECONDS) {
+      throw new ErrandkiteError(
+        `The server asked for an authorization valid for ${seconds} seconds; this client signs at most ${MAX_AUTHORIZATION_SECONDS}. Nothing was paid.`,
+      );
     }
     return match;
   }

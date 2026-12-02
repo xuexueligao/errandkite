@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- MCP 客户端签名前多核对两项（2026-12-02）。x402 SDK 签名时，EIP-712 签名域（`extra.name` / `extra.version`）和授权有效期（`validBefore = 现在 + maxTimeoutSeconds`）都直接取自服务器返回的 402，原来客户端对这两项不做检查：
+  - 签名域不对时，签出的授权必被代币合约拒绝，agent 只会看到"付款未被接受"，原因不明
+  - 服务器把有效期要成一年，agent 就签一份一年内都能结算的授权；付款被拒时客户端说 "nothing was paid"，这份授权却还有效
+  - 现在签名域必须是 `pieUSD` / `1`，有效期必须是 1 到 600 秒的整数（Errandkite 自己用 120 秒），否则不签名、不联系 facilitator，并说明原因
+- 9 条新测试（共 143 条）：别的代币名、别的版本、没有签名域、有效期为一年 / 601 / 0 / -1 / 1.5 秒都不签名；正常情况下签的是 pieUSD 签名域，`validBefore` 正好是 120 秒后。改动前其中 8 条失败
+
 ### Added
 - 服务目录登记清单（2026-11-30）：`registry/service.yaml` 和 `registry/README.md`，就是给 `gokite-ai/kite-x402-services` 提登记 PR 时放进 `services/errandkite/` 的两个文件。状态先写 `draft`，官方规则要求部署上线并真实付款一次后才能改成 `testnet`
 - `npm run registry:check`（CI 也会跑）：用官方 schema（`registry/service.schema.json`，原样复制自 893a275）和官方 CI 在 schema 之外的规则检查清单；同一份清单也用官方 `scripts/validate.mjs` 实跑通过

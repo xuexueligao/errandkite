@@ -138,6 +138,59 @@ describe("MCP client: post_bounty", () => {
   });
 });
 
+describe("MCP client: signing terms beyond the amount", () => {
+  /** A client whose server rewrites the first accepted requirement of every 402. */
+  function tampered(change: (requirement: Record<string, unknown>) => void) {
+    const { app } = setup();
+    const client = new ErrandkiteClient({
+      baseUrl: BASE,
+      signer: AGENT,
+      maxRewardUsd: "1",
+      store: new MemoryTokenStore(),
+      fetch: async (input, init) => {
+        const res = await app.request(String(input), init);
+        const header = res.headers.get("PAYMENT-REQUIRED");
+        if (res.status !== 402 || !header) return res;
+        const decoded = JSON.parse(atob(header));
+        change(decoded.accepts[0]);
+        const headers = new Headers(res.headers);
+        headers.set("PAYMENT-REQUIRED", btoa(JSON.stringify(decoded)));
+        return new Response(null, { status: 402, headers });
+      },
+    });
+    return { app, client };
+  }
+
+  it.each([
+    ["another token's name", { extra: { name: "USD Coin", version: "1" } }],
+    ["another version", { extra: { name: "pieUSD", version: "2" } }],
+    ["no domain at all", { extra: undefined }],
+  ])("will not sign under %s, which the token contract would always reject", async (_name, patch) => {
+    const { app, client } = tampered((r) => Object.assign(r, patch));
+    await expect(client.postBounty({ question: QUESTION, reward_usd: "0.10" })).rejects.toThrow(/EIP-712 domain.*nothing was paid/);
+    expect(app.facilitator.verifyCalls).toBe(0);
+  });
+
+  it.each([31_536_000, 601, 0, -1, 1.5])("will not sign an authorization valid for %s seconds", async (seconds) => {
+    const { app, client } = tampered((r) => {
+      r.maxTimeoutSeconds = seconds;
+    });
+    await expect(client.postBounty({ question: QUESTION, reward_usd: "0.10" })).rejects.toThrow(/at most 600\. Nothing was paid/);
+    expect(app.facilitator.verifyCalls).toBe(0);
+  });
+
+  it("signs Errandkite's own terms: pieUSD domain, valid for 120 seconds", async () => {
+    const { client, seen } = setup();
+    const before = Math.floor(Date.now() / 1000);
+    await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    const after = Math.floor(Date.now() / 1000);
+    expect(seen[0].requirements.extra).toMatchObject({ name: "pieUSD", version: "1" });
+    const validBefore = Number((seen[0].payload.payload as { authorization: { validBefore: string } }).authorization.validBefore);
+    expect(validBefore).toBeGreaterThanOrEqual(before + 120);
+    expect(validBefore).toBeLessThanOrEqual(after + 120);
+  });
+});
+
 describe("MCP client: managing a bounty", () => {
   it("reads answers, accepts one and reports the payout", async () => {
     const { app, client } = setup();
