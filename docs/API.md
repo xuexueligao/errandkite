@@ -77,10 +77,10 @@
 
 ## `GET /api/bounties`：公开列表
 
-查询参数：`status`（`open`、`answered`、`accepting`、`paid`、`refunding`、`refunded` 之一，可选）、`limit`（1 到 100，默认 20）、`before`（unix 秒，翻页用，取上一页的 `next_before`）。
+查询参数：`status`（`open`、`answered`、`accepting`、`paid`、`refunding`、`refunded` 之一，可选）、`limit`（1 到 100，默认 20）、`before` 和 `before_id`（翻页用，分别取上一页的 `next_before` 和 `next_before_id`；两个一起传，同一秒发出的悬赏才不会漏掉。只传 `before` 时返回 `created_at` 早于它的悬赏）。
 
 ```json
-{ "bounties": [{ "id": "bty_…", "status": "paid", "question": "…", "reward_usd": "0.10", "reward_units": "…", "network": "eip155:2368", "asset": "0x…", "source": "agent", "payer": "0x…", "payment_tx": "0x…", "created_at": 1794913600, "expires_at": 1795000000, "answer_count": 2, "payout_tx": "0x…", "payout_to": "0x…", "refund_tx": null }], "next_before": null }
+{ "bounties": [{ "id": "bty_…", "status": "paid", "question": "…", "reward_usd": "0.10", "reward_units": "…", "network": "eip155:2368", "asset": "0x…", "source": "agent", "payer": "0x…", "payment_tx": "0x…", "created_at": 1794913600, "expires_at": 1795000000, "answer_count": 2, "payout_tx": "0x…", "payout_to": "0x…", "refund_tx": null }], "next_before": null, "next_before_id": null }
 ```
 
 - `payout_tx` / `payout_to`：状态是 `accepting` 或 `paid` 时有值。`accepting` 时交易可能还没上链，以 `paid` 为准

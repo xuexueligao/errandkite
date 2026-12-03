@@ -103,18 +103,23 @@ export async function getBountyWithCount(db: D1Database, id: string): Promise<Bo
 
 export async function listPublicBounties(
   db: D1Database,
-  options: { status?: BountyStatus; limit: number; before?: number },
+  options: { status?: BountyStatus; limit: number; before?: number; beforeId?: string },
 ): Promise<BountyWithCount[]> {
   const statuses = options.status ? [options.status] : [...PUBLIC_STATUSES];
   const placeholders = statuses.map(() => "?").join(", ");
   const before = options.before ?? Number.MAX_SAFE_INTEGER;
+  // The cursor is the (created_at, id) of the last row, matching the sort order.
+  // created_at alone is not unique: bounties posted in the same second would be
+  // skipped when a page ends between them.
+  const cursor = options.beforeId === undefined ? "b.created_at < ?" : "(b.created_at < ? OR (b.created_at = ? AND b.id < ?))";
+  const cursorArgs = options.beforeId === undefined ? [before] : [before, before, options.beforeId];
   const { results } = await db
     .prepare(
       `SELECT b.*, (SELECT COUNT(*) FROM answers a WHERE a.bounty_id = b.id) AS answer_count
-       FROM bounties b WHERE b.status IN (${placeholders}) AND b.created_at < ?
+       FROM bounties b WHERE b.status IN (${placeholders}) AND ${cursor}
        ORDER BY b.created_at DESC, b.id DESC LIMIT ?`,
     )
-    .bind(...statuses, before, options.limit)
+    .bind(...statuses, ...cursorArgs, options.limit)
     .all<BountyWithCount>();
   return results;
 }

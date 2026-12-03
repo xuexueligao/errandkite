@@ -241,8 +241,13 @@ export function createApp(deps: AppDeps = {}) {
     if (!/^\d+$/.test(limitRaw) || limit < 1 || limit > 100) return c.json(errorBody("invalid_request", "limit must be 1 to 100"), 400);
     const beforeRaw = c.req.query("before");
     if (beforeRaw !== undefined && !/^\d+$/.test(beforeRaw)) return c.json(errorBody("invalid_request", "before must be a unix timestamp"), 400);
-    const rows = await listPublicBounties(c.env.DB, { status: status as BountyStatus | undefined, limit, before: beforeRaw ? Number(beforeRaw) : undefined });
-    return c.json({ bounties: rows.map(publicBounty), next_before: rows.length === limit ? rows[rows.length - 1].created_at : null });
+    const beforeId = c.req.query("before_id");
+    if (beforeId !== undefined && (beforeRaw === undefined || !/^bty_[0-9a-f]{32}$/.test(beforeId))) {
+      return c.json(errorBody("invalid_request", "before_id must be a bounty id and comes with before"), 400);
+    }
+    const rows = await listPublicBounties(c.env.DB, { status: status as BountyStatus | undefined, limit, before: beforeRaw ? Number(beforeRaw) : undefined, beforeId });
+    const last = rows.length === limit ? rows[rows.length - 1] : null;
+    return c.json({ bounties: rows.map(publicBounty), next_before: last?.created_at ?? null, next_before_id: last?.id ?? null });
   });
 
   app.get("/api/bounties/:id", async (c) => {

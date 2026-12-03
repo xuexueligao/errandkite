@@ -150,7 +150,43 @@ describe("public reads", () => {
     expect(((await (await request("/api/bounties")).json()) as { bounties: unknown[] }).bounties).toHaveLength(0);
   });
 
-  it.each([["/api/bounties?status=pending_payment"], ["/api/bounties?limit=0"], ["/api/bounties?limit=101"], ["/api/bounties?before=yesterday"]])(
+  it("pages through bounties posted in the same second without skipping any", async () => {
+    const { request } = makeApp();
+    // Agents can post several bounties within one second; created_at alone does not order them.
+    const ids = ["a", "b", "c", "d", "e"].map((x) => `bty_${x.repeat(32)}`);
+    const times = [500, 500, 500, 500, 400];
+    for (const [i, id] of ids.entries()) {
+      await env.DB.prepare(
+        `INSERT INTO bounties (id, status, question, reward_usd, reward_units, network, asset, source, manage_token_hash, created_at, expires_at, updated_at)
+         VALUES (?, 'open', 'question text', '0.10', '1', 'eip155:2368', '0x0', 'agent', 'h', ?, 9999999999, ?)`,
+      )
+        .bind(id, times[i], times[i])
+        .run();
+    }
+
+    const seen: string[] = [];
+    let path = "/api/bounties?limit=2";
+    for (let page = 0; page < 5; page++) {
+      const body = (await (await request(path)).json()) as { bounties: { id: string }[]; next_before: number | null; next_before_id: string | null };
+      seen.push(...body.bounties.map((b) => b.id));
+      if (body.next_before === null) break;
+      path = `/api/bounties?limit=2&before=${body.next_before}&before_id=${body.next_before_id}`;
+    }
+    // Newest first, ties broken by id, every bounty exactly once.
+    expect(seen).toEqual(["bty_" + "d".repeat(32), "bty_" + "c".repeat(32), "bty_" + "b".repeat(32), "bty_" + "a".repeat(32), "bty_" + "e".repeat(32)]);
+  });
+
+  it("still accepts the older timestamp-only cursor", async () => {
+    const { request } = makeApp();
+    await env.DB.prepare(
+      `INSERT INTO bounties (id, status, question, reward_usd, reward_units, network, asset, source, manage_token_hash, created_at, expires_at, updated_at)
+       VALUES ('bty_${"f".repeat(32)}', 'open', 'question text', '0.10', '1', 'eip155:2368', '0x0', 'agent', 'h', 300, 9999999999, 300)`,
+    ).run();
+    const body = (await (await request("/api/bounties?before=301")).json()) as { bounties: { id: string }[] };
+    expect(body.bounties.map((b) => b.id)).toEqual([`bty_${"f".repeat(32)}`]);
+  });
+
+  it.each([["/api/bounties?status=pending_payment"], ["/api/bounties?limit=0"], ["/api/bounties?limit=101"], ["/api/bounties?before=yesterday"], [`/api/bounties?before_id=bty_${"a".repeat(32)}`], ["/api/bounties?before=500&before_id=1;DROP"]])(
     "rejects bad query %s",
     async (path) => {
       const { request } = makeApp();

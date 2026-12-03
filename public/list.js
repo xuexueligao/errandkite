@@ -80,10 +80,13 @@ async function load(reset = false) {
   }
   try {
     const query = new URLSearchParams({ limit: String(PAGE) });
-    if (nextBefore !== null) query.set("before", String(nextBefore));
+    if (nextBefore !== null) {
+      query.set("before", String(nextBefore.at));
+      query.set("before_id", nextBefore.id);
+    }
     const body = await fetchJson(`/api/bounties?${query}`);
     loaded = loaded.concat(body.bounties);
-    nextBefore = body.next_before;
+    nextBefore = body.next_before === null ? null : { at: body.next_before, id: body.next_before_id };
     loading = false;
     render();
   } catch (err) {

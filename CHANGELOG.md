@@ -5,6 +5,8 @@
 ## [Unreleased]
 
 ### Fixed
+- 公开列表翻页不再漏掉同一秒发出的悬赏（2026-12-03）。`GET /api/bounties` 按 `created_at`、`id` 倒序排，翻页游标却只有 `created_at`（秒），下一页取 `created_at < 游标`。同一秒发出的几条悬赏如果被分页边界隔开，后面那几条永远翻不到。agent 连续发悬赏时很容易在同一秒。现在多返回 `next_before_id`，传 `before` 和 `before_id` 时按 (`created_at`, `id`) 比较；只传 `before` 的旧用法照旧可用。网页"加载更多"改用新游标
+- 4 条新测试（共 147 条）：同一秒 4 条加更早 1 条、每页 2 条，翻完 5 条一条不少、顺序正确；只传 `before` 仍可用；`before_id` 不带 `before` 或格式不对返回 400。改动前其中 3 条失败，翻页只拿到 5 条里的 3 条
 - MCP 客户端签名前多核对两项（2026-12-02）。x402 SDK 签名时，EIP-712 签名域（`extra.name` / `extra.version`）和授权有效期（`validBefore = 现在 + maxTimeoutSeconds`）都直接取自服务器返回的 402，原来客户端对这两项不做检查：
   - 签名域不对时，签出的授权必被代币合约拒绝，agent 只会看到"付款未被接受"，原因不明
   - 服务器把有效期要成一年，agent 就签一份一年内都能结算的授权；付款被拒时客户端说 "nothing was paid"，这份授权却还有效
