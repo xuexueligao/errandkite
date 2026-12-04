@@ -97,6 +97,35 @@ describe("answering", () => {
     expect(await res.json()).toMatchObject({ error: { code: "too_many_answers" } });
   });
 
+  it(`holds the ${MAX_ANSWERS_PER_BOUNTY}-answer cap when answers arrive at the same time`, async () => {
+    const app = makeApp();
+    const { id } = await postBounty(app);
+    for (let i = 1; i < MAX_ANSWERS_PER_BOUNTY; i++) {
+      expect((await answer(app, id, `0x${i.toString(16).padStart(40, "0")}`)).status).toBe(201);
+    }
+    // One slot left; five different people submit at once.
+    const racers = [1, 2, 3, 4, 5].map((i) => `0x${(0xf00 + i).toString(16).padStart(40, "0")}`);
+    const results = await Promise.all(racers.map((address) => answer(app, id, address)));
+    const statuses = results.map((res) => res.status).sort();
+    expect(statuses).toEqual([201, 409, 409, 409, 409]);
+    for (const res of results.filter((r) => r.status === 409)) {
+      expect(await res.json()).toMatchObject({ error: { code: "too_many_answers" } });
+    }
+    const stored = await env.DB.prepare("SELECT COUNT(*) AS n FROM answers WHERE bounty_id = ?").bind(id).first<{ n: number }>();
+    expect(stored?.n).toBe(MAX_ANSWERS_PER_BOUNTY);
+    expect(await publicBounty(app, id)).toMatchObject({ answer_count: MAX_ANSWERS_PER_BOUNTY });
+  });
+
+  it("still reports a closed bounty as closed, not as full", async () => {
+    const app = makeApp();
+    const { id } = await postBounty(app);
+    expect((await answer(app, id, ALICE)).status).toBe(201);
+    app.clock.now += TTL;
+    const res = await answer(app, id, BOB);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: { code: "bounty_closed" } });
+  });
+
   it("refuses answers after the bounty expires, even before the cron job runs", async () => {
     const app = makeApp();
     const { id } = await postBounty(app);

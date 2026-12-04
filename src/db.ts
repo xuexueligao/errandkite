@@ -134,22 +134,25 @@ export type InsertAnswerResult = "ok" | "duplicate" | "too_many" | "closed";
  * the same statement, so an answer can never land on a closed bounty.
  */
 export async function insertAnswer(db: D1Database, row: AnswerRow): Promise<InsertAnswerResult> {
-  const count = await db.prepare(`SELECT COUNT(*) AS n FROM answers WHERE bounty_id = ?`).bind(row.bounty_id).first<{ n: number }>();
-  if ((count?.n ?? 0) >= MAX_ANSWERS_PER_BOUNTY) return "too_many";
   try {
     const [inserted] = await db.batch([
+      // The cap is checked inside the insert. A separate COUNT first would let
+      // answers that arrive together all see the last free slot and all get in.
       db
         .prepare(
           `INSERT INTO answers (id, bounty_id, body, payout_address, created_at)
            SELECT ?, id, ?, ?, ? FROM bounties
-           WHERE id = ? AND status IN ('open', 'answered') AND expires_at > ?`,
+           WHERE id = ? AND status IN ('open', 'answered') AND expires_at > ?
+             AND (SELECT COUNT(*) FROM answers WHERE bounty_id = ?) < ?`,
         )
-        .bind(row.id, row.body, row.payout_address, row.created_at, row.bounty_id, row.created_at),
+        .bind(row.id, row.body, row.payout_address, row.created_at, row.bounty_id, row.created_at, row.bounty_id, MAX_ANSWERS_PER_BOUNTY),
       db
         .prepare(`UPDATE bounties SET status = 'answered', updated_at = ? WHERE id = ? AND status = 'open' AND expires_at > ?`)
         .bind(row.created_at, row.bounty_id, row.created_at),
     ]);
-    return inserted.meta.changes === 1 ? "ok" : "closed";
+    if (inserted.meta.changes === 1) return "ok";
+    const count = await db.prepare(`SELECT COUNT(*) AS n FROM answers WHERE bounty_id = ?`).bind(row.bounty_id).first<{ n: number }>();
+    return (count?.n ?? 0) >= MAX_ANSWERS_PER_BOUNTY ? "too_many" : "closed";
   } catch (err) {
     if (err instanceof Error && /UNIQUE constraint failed/i.test(err.message)) return "duplicate";
     throw err;
