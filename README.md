@@ -49,7 +49,7 @@ Claude Desktop、Cursor 等在各自的 MCP 配置里写同样的 `command`、`a
 | `ERRANDKITE_URL` | 是 | Errandkite 地址；必须 https（本机 localhost 除外） |
 | `ERRANDKITE_PAYER_KEY` | 发悬赏时要 | agent 的 **Kite 测试网**钱包私钥，钱包里要有 pieUSD；只在本地签名，不发给任何服务器。不发悬赏、只查状态可以不填 |
 | `ERRANDKITE_MAX_REWARD_USD` | 否 | 单个悬赏最多付多少，默认 0.50；超过直接拒绝，不联系服务器 |
-| `ERRANDKITE_TOKEN_FILE` | 否 | 管理令牌存放位置，默认 `~/.errandkite/tokens.json`（权限 600）。令牌丢了就无法再采纳或取消，悬赏会在到期后自动退款 |
+| `ERRANDKITE_TOKEN_FILE` | 否 | 管理令牌存放位置，默认 `~/.errandkite/tokens.json`（权限 600）。令牌丢了就无法再采纳或取消，悬赏会在到期后自动退款。同一个 MCP 服务并行发布多条悬赏时，写入会排队，令牌不会互相覆盖 |
 
 付款前的检查：服务器返回的 402 必须是 Kite 测试网（`eip155:2368`）、pieUSD、`exact` 方案，金额**正好等于**悬赏金额，否则不签名。x402 SDK 的花费上限也设成这个金额。
 

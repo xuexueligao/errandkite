@@ -7,45 +7,15 @@
 //   ERRANDKITE_PAYER_KEY      private key of a Kite TESTNET wallet holding pieUSD (pays bounties)
 //   ERRANDKITE_MAX_REWARD_USD the most one bounty may cost (default 0.50)
 //   ERRANDKITE_TOKEN_FILE     where manage tokens are kept (default ~/.errandkite/tokens.json)
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import * as fs from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
-import { ErrandkiteClient, ErrandkiteError, type SavedBounty, type TokenStore } from "./client.ts";
-
-/** Manage tokens on disk, readable only by the current user where the OS supports it. */
-class FileTokenStore implements TokenStore {
-  private readonly path: string;
-  constructor(path: string) {
-    this.path = path;
-  }
-  private async read(): Promise<Record<string, SavedBounty>> {
-    try {
-      return JSON.parse(await readFile(this.path, "utf8"));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-      throw err;
-    }
-  }
-  async get(id: string) {
-    return (await this.read())[id];
-  }
-  async list() {
-    return Object.values(await this.read()).sort((a, b) => b.posted_at - a.posted_at);
-  }
-  async save(bounty: SavedBounty) {
-    const all = await this.read();
-    all[bounty.id] = bounty;
-    await mkdir(dirname(this.path), { recursive: true });
-    const tmp = `${this.path}.tmp`;
-    await writeFile(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
-    await rename(tmp, this.path);
-    await chmod(this.path, 0o600).catch(() => {});
-  }
-}
+import { ErrandkiteClient, ErrandkiteError } from "./client.ts";
+import { FileTokenStore } from "./token-store.ts";
 
 function config() {
   const baseUrl = (process.env.ERRANDKITE_URL ?? "").trim();
@@ -73,7 +43,7 @@ const client = new ErrandkiteClient({
   baseUrl: settings.baseUrl,
   signer: settings.signer,
   maxRewardUsd: settings.maxRewardUsd,
-  store: new FileTokenStore(settings.tokenFile),
+  store: new FileTokenStore(settings.tokenFile, fs),
 });
 
 const text = (value: unknown) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] });
