@@ -1,7 +1,8 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPFacilitatorClient, type FacilitatorClient } from "@x402/core/server";
-import { decodePaymentResponseHeader } from "@x402/core/http";
+import { decodePaymentResponseHeader, decodePaymentSignatureHeader } from "@x402/core/http";
 import type { AssetAmount } from "@x402/core/types";
+import { getAddress, isAddress } from "viem";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
 import { ConfigError, loadConfig, type Config } from "./config.js";
@@ -55,6 +56,23 @@ export function defaultTransfers(config: Config, env: Env): TokenTransfers | nul
 
 export function defaultEscrowReader(config: Config): EscrowReader {
   return createEscrowReader(config);
+}
+
+/**
+ * Who paid for a bounty. `payer` is optional in x402's SettleResponse; when the
+ * facilitator leaves it out, use `from` of the EIP-3009 authorization that the
+ * facilitator just verified and settled. Expiry and cancel refund to this
+ * address, so a bounty opened without one could never be refunded.
+ */
+export function paymentPayer(settledPayer: string | undefined, signatureHeader: string | undefined): string | null {
+  if (settledPayer) return settledPayer;
+  if (!signatureHeader) return null;
+  try {
+    const from = (decodePaymentSignatureHeader(signatureHeader).payload as { authorization?: { from?: unknown } }).authorization?.from;
+    return typeof from === "string" && isAddress(from, { strict: false }) ? getAddress(from) : null;
+  } catch {
+    return null;
+  }
 }
 
 const errorBody = (code: string, message: string, details?: unknown) => ({ error: { code, message, ...(details ? { details } : {}) } });
@@ -185,7 +203,12 @@ export function createApp(deps: AppDeps = {}) {
       return;
     }
 
-    const activated = await activateBounty(c.env.DB, id, settled.payer ?? null, settled.transaction, now());
+    const payer = paymentPayer(settled.payer, c.req.header("PAYMENT-SIGNATURE"));
+    if (!payer) {
+      // Expiry and cancel refund to the payer; without one this bounty can only be refunded by hand.
+      console.error(JSON.stringify({ event: "bounty_payer_unknown", bounty_id: id, payment_tx: settled.transaction }));
+    }
+    const activated = await activateBounty(c.env.DB, id, payer, settled.transaction, now());
     if (!activated) {
       // The money moved but the row could not be updated. Keep the evidence so it can be reconciled.
       console.error(JSON.stringify({ event: "bounty_activate_failed", bounty_id: id, payment_tx: settled.transaction }));
@@ -202,7 +225,7 @@ export function createApp(deps: AppDeps = {}) {
     const created = (await c.res.json()) as Record<string, unknown>;
     const headers = new Headers(c.res.headers);
     c.res = undefined;
-    c.res = new Response(JSON.stringify({ ...created, status: "open", payer: settled.payer ?? null, payment_tx: settled.transaction }), { status: 201, headers });
+    c.res = new Response(JSON.stringify({ ...created, status: "open", payer, payment_tx: settled.transaction }), { status: 201, headers });
   });
 
   app.post("/v1/bounties", (c, next) => paymentFor(c.get("config"))(c, next));

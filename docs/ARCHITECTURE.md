@@ -71,7 +71,7 @@
 1. 请求体先校验，不合格直接 400，不发 402，不会扣钱
 2. `@x402/hono` 返回 402，付款要求里的金额就是请求里的 `reward_usd`（官方模板按整数换算）
 3. agent 签 EIP-3009 授权后重发。中间件让 facilitator 验证通过后，路由先写一条 `pending_payment`，返回之后中间件再让 facilitator 结算
-4. 结算成功：改成 `open`，记下 `payer` 和 `payment_tx`；失败：改成 `void`
+4. 结算成功：改成 `open`，记下 `payer` 和 `payment_tx`；失败：改成 `void`。`payer` 取 facilitator 结算回执里的值；x402 规定这个字段可选，回执没给时，取刚验证并结算的 EIP-3009 授权里的 `from`（到期和取消都退款给它，不能为空）
 
 **付出（放款 / 退款）**：都从平台钱包 `PAY_TO` 转出，私钥 `PLATFORM_PRIVATE_KEY` 是 Workers 加密变量。采纳和取消的请求会当场试一次（最多等 20 秒），没确认的由定时任务接着处理。
 

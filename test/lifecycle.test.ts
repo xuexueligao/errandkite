@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_ANSWERS_PER_BOUNTY } from "../src/db.js";
 import { MAX_TRANSFER_ATTEMPTS } from "../src/transfers.js";
 import { FakeChain } from "./fake-chain.js";
-import { makeApp, PAYER, paymentHeaderFor, postJson } from "./helpers.js";
+import { makeApp, PAYER, paymentHeaderFor, postJson, SETTLE_TX } from "./helpers.js";
 
 const PAY_TO = "0x7ec512bAcF9F3a1EC024F9bC5AbFDA3836ADDEa9";
 const ALICE = "0xA11ce00000000000000000000000000000000001".toLowerCase();
@@ -20,6 +20,10 @@ async function postBounty(app: App, ttl = TTL) {
   const res = await app.request("/v1/bounties", postJson(body, { "PAYMENT-SIGNATURE": paymentHeaderFor(challenge.headers.get("PAYMENT-REQUIRED")!) }));
   expect(res.status).toBe(201);
   return (await res.json()) as { id: string; manage_token: string };
+}
+
+async function postBountyResponse(app: App) {
+  return (await postBounty(app)) as { id: string; manage_token: string; status: string; payer: string | null };
 }
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -346,6 +350,40 @@ describe("refunds", () => {
     expect(paid).toHaveLength(1);
     expect(paid[0]).toMatchObject({ to: PAYER, amount: REWARD_UNITS });
     expect(await publicBounty(app, id)).toMatchObject({ status: "refunded", refund_tx: paid[0].hash });
+  });
+
+  it("still refunds the payer when the facilitator's settle response leaves out payer", async () => {
+    // payer is optional in x402's SettleResponse. Without it the bounty opened
+    // with payer NULL, and expiry and cancel both require a payer, so the
+    // reward stayed in escrow for good.
+    const app = makeApp();
+    app.facilitator.settleResult = { success: true, transaction: SETTLE_TX, network: "eip155:2368" };
+    const posted = await postBountyResponse(app);
+    expect(posted).toMatchObject({ status: "open", payer: PAYER });
+    expect((await dbRow(posted.id)).payer).toBe(PAYER);
+
+    app.clock.now += TTL;
+    const report = await app.runSweep();
+    expect(report.expired).toBe(1);
+    expect(app.chain!.paid()).toMatchObject([{ to: PAYER, amount: REWARD_UNITS }]);
+    expect((await dbRow(posted.id)).status).toBe("refunded");
+  });
+
+  it("lets the poster cancel when the settle response left out payer", async () => {
+    const app = makeApp();
+    app.facilitator.settleResult = { success: true, transaction: SETTLE_TX, network: "eip155:2368" };
+    const { id, manage_token } = await postBountyResponse(app);
+    const res = await app.request(`/api/bounties/${id}/cancel`, postJson({}, auth(manage_token)));
+    expect(res.status).toBe(200);
+    expect(app.chain!.paid().map((t) => t.to)).toEqual([PAYER]);
+  });
+
+  it("trusts the facilitator's payer when it is given", async () => {
+    const app = makeApp();
+    const other = "0x2222222222222222222222222222222222222222";
+    app.facilitator.settleResult = { success: true, payer: other, transaction: SETTLE_TX, network: "eip155:2368" };
+    const { id } = await postBountyResponse(app);
+    expect((await dbRow(id)).payer).toBe(other);
   });
 
   it("refunds an answered bounty whose poster never accepted, and pays no answerer", async () => {
