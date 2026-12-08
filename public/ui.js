@@ -23,6 +23,22 @@ export function canAnswer(bounty, nowSeconds) {
   return ANSWERABLE.has(bounty.status) && bounty.expires_at > nowSeconds;
 }
 
+/** The longest a bounty takes answers (the API's ttl_seconds limit, 72 hours). */
+export const MAX_TTL_SECONDS = 72 * 60 * 60;
+
+/**
+ * Whether the "taking answers" view should fetch the next, older page by
+ * itself: nothing loaded so far takes answers, there are older bounties, and
+ * the oldest one loaded is recent enough that an even older bounty could
+ * still be open. `loaded` is newest first, like the API returns it.
+ */
+export function shouldLoadOlderForAnswerable(loaded, hasOlder, nowSeconds) {
+  if (!hasOlder) return false;
+  if (loaded.some((b) => canAnswer(b, nowSeconds))) return false;
+  const oldest = loaded[loaded.length - 1];
+  return oldest === undefined || oldest.created_at + MAX_TTL_SECONDS > nowSeconds;
+}
+
 /** "2d 3h left", "45m left", "less than a minute left", or "expired". */
 export function timeLeft(expiresAt, nowSeconds) {
   const s = expiresAt - nowSeconds;
