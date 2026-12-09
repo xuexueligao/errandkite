@@ -64,7 +64,7 @@ export async function usageStats(db: D1Database) {
   const [byStatus, answers, payers, firstAnswers] = await db.batch([
     db.prepare(`SELECT status, source, COUNT(*) AS n FROM bounties WHERE status IN (${statusList}) GROUP BY status, source`),
     db.prepare(`SELECT COUNT(*) AS answers, COUNT(DISTINCT payout_address) AS answerers FROM answers`),
-    db.prepare(`SELECT COUNT(DISTINCT payer) AS payers FROM bounties WHERE status IN (${statusList})`),
+    db.prepare(`SELECT COUNT(DISTINCT LOWER(payer)) AS payers FROM bounties WHERE status IN (${statusList})`),
     db.prepare(
       `SELECT MIN(a.created_at) - b.created_at AS seconds FROM bounties b JOIN answers a ON a.bounty_id = b.id
        WHERE b.status IN (${statusList}) GROUP BY b.id`,

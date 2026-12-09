@@ -65,7 +65,8 @@ export function defaultEscrowReader(config: Config): EscrowReader {
  * address, so a bounty opened without one could never be refunded.
  */
 export function paymentPayer(settledPayer: string | undefined, signatureHeader: string | undefined): string | null {
-  if (settledPayer) return settledPayer;
+  // One spelling for one wallet, so the same payer is never counted twice.
+  if (settledPayer) return isAddress(settledPayer, { strict: false }) ? getAddress(settledPayer) : settledPayer;
   if (!signatureHeader) return null;
   try {
     const from = (decodePaymentSignatureHeader(signatureHeader).payload as { authorization?: { from?: unknown } }).authorization?.from;

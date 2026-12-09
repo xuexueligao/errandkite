@@ -1,5 +1,7 @@
 import { env } from "cloudflare:test";
+import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";
+import { paymentPayer } from "../src/app.js";
 import { unitsToDecimal } from "../src/money.js";
 import { ANSWER_LIMITS, RATE_HIT_RETENTION_SECONDS } from "../src/ratelimit.js";
 import { escrowLedger, PENDING_PAYMENT_GRACE_SECONDS } from "../src/ledger.js";
@@ -153,6 +155,32 @@ describe("GET /api/stats", () => {
     const ledger = await escrowLedger(env.DB);
     expect(ledger.held).toBe(3n * five);
     expect(ledger.received).toBe(15_000_000_000_000_000_000n);
+  });
+});
+
+describe("distinct payers", () => {
+  it("counts one wallet once whatever the letter case of its stored address", async () => {
+    // The facilitator may report the payer in lower case while the signed
+    // authorization (the fallback) gives the checksummed form.
+    const lower = "0x" + "ab".repeat(20);
+    const checksummed = getAddress(lower);
+    expect(checksummed).not.toBe(lower);
+    for (const [id, payer] of [["bty_a", lower], ["bty_b", checksummed], ["bty_c", address(7)]] as const) {
+      await env.DB.prepare(
+        `INSERT INTO bounties (id, status, question, reward_usd, reward_units, network, asset, source, manage_token_hash, payer, payment_tx, created_at, expires_at, updated_at)
+         VALUES (?, 'open', 'q', '0.1', '1', 'eip155:2368', '0x38129cf4CE5E183eFF248F42A7D345Bb1B47621A', 'agent', 'h', ?, '0x2', 1, 2, 1)`,
+      )
+        .bind(id, payer)
+        .run();
+    }
+    expect((await stats(makeApp())).distinct_payers).toBe(2);
+  });
+
+  it("stores the payer in checksummed form however the facilitator spells it", async () => {
+    const lower = "0x" + "ab".repeat(20);
+    expect(paymentPayer(lower, undefined)).toBe(getAddress(lower));
+    expect(paymentPayer(getAddress(lower), undefined)).toBe(getAddress(lower));
+    expect(paymentPayer(undefined, undefined)).toBeNull();
   });
 });
 
