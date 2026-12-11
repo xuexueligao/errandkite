@@ -216,6 +216,52 @@ describe("MCP client: managing a bounty", () => {
     expect(await client.cancelBounty(id)).toMatchObject({ status: "refunded" });
   });
 
+  it("reports an accept retried after a lost response as accepted, without paying twice", async () => {
+    // accept_answer waits up to 20 s for the payout. If that response is lost
+    // and the agent retries, the server answers 409 "can only be accepted
+    // once", and the agent was told the accept failed while its payout ran.
+    const { app, client } = setup();
+    const { id } = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    const other = "0x0000000000000000000000000000000000000c0c";
+    for (const payout_address of [ANSWERER, other]) {
+      const res = await app.request(`/api/bounties/${id}/answers`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ answer: "Yes, 3 s on 4G.", payout_address }),
+      });
+      expect(res.status).toBe(201);
+    }
+    const { answers } = await client.getAnswers(id);
+    const [chosen, rejected] = [answers.find((a) => a.payout_address === getAddress(ANSWERER))!, answers.find((a) => a.payout_address === getAddress(other))!];
+
+    expect(await client.acceptAnswer(id, chosen.id)).toMatchObject({ status: "paid" });
+    expect(await client.acceptAnswer(id, chosen.id)).toMatchObject({ status: "paid", accepted_answer_id: chosen.id, already_accepted: true });
+    expect(app.chain!.paid()).toHaveLength(1);
+
+    // Accepting a different answer is still refused.
+    await expect(client.acceptAnswer(id, rejected.id)).rejects.toMatchObject({ status: 409, code: "bounty_not_acceptable" });
+  });
+
+  it("reports a cancel retried after a lost response as cancelled, without refunding twice", async () => {
+    const { app, client } = setup();
+    const { id } = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    expect(await client.cancelBounty(id)).toMatchObject({ status: "refunded" });
+    expect(await client.cancelBounty(id)).toMatchObject({ status: "refunded", already_cancelled: true });
+    expect(app.chain!.paid()).toHaveLength(1);
+  });
+
+  it("still refuses to cancel a bounty someone answered", async () => {
+    const { app, client } = setup();
+    const { id } = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    await app.request(`/api/bounties/${id}/answers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ answer: "Yes.", payout_address: ANSWERER }),
+    });
+    await expect(client.cancelBounty(id)).rejects.toMatchObject({ status: 409, code: "bounty_not_cancellable" });
+    expect(app.chain!.signed).toHaveLength(0);
+  });
+
   it("cannot manage a bounty it did not post", async () => {
     const { client } = setup();
     await expect(client.getAnswers("bty_00000000000000000000000000000000")).rejects.toThrow(/No manage token/);

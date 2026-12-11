@@ -16,6 +16,9 @@ export const PIEUSD_DOMAIN = { name: "pieUSD", version: "1" } as const;
  */
 export const MAX_AUTHORIZATION_SECONDS = 600;
 
+/** Statuses in which the reward is on its way back to the payer, or already there. */
+const REFUND_STATUSES = new Set(["refunding", "refunded"]);
+
 /** What the agent keeps for each bounty it posted. The manage token is the only proof of ownership. */
 export interface SavedBounty {
   id: string;
@@ -238,6 +241,12 @@ export class ErrandkiteClient {
       headers: this.ownerHeaders(saved, true),
       body: JSON.stringify({ answer_id: answerId }),
     });
+    if (res.status === 409 && res.body?.error?.code === "bounty_not_acceptable") {
+      // A retry after a lost response: this very answer was already accepted and
+      // its payout is under way or done. Report that instead of a failure.
+      const answers = await this.getAnswers(id);
+      if (answers.accepted_answer_id === answerId) return { ...(await this.getBounty(id)), accepted_answer_id: answerId, already_accepted: true };
+    }
     if (res.status !== 200) this.fail(res.status, res.body);
     return res.body.bounty;
   }
@@ -245,6 +254,12 @@ export class ErrandkiteClient {
   async cancelBounty(id: string) {
     const saved = await this.owned(id);
     const res = await this.call(`/api/bounties/${encodeURIComponent(id)}/cancel`, { method: "POST", headers: this.ownerHeaders(saved) });
+    if (res.status === 409 && res.body?.error?.code === "bounty_not_cancellable") {
+      // A retry after a lost response, or the bounty expired unanswered: either
+      // way the reward is going back to the payer, which is what cancel asked for.
+      const answers = await this.getAnswers(id);
+      if (REFUND_STATUSES.has(answers.bounty_status) && answers.answers.length === 0) return { ...(await this.getBounty(id)), already_cancelled: true };
+    }
     if (res.status !== 200) this.fail(res.status, res.body);
     return res.body.bounty;
   }
