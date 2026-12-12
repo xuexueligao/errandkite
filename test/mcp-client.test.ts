@@ -138,6 +138,41 @@ describe("MCP client: post_bounty", () => {
   });
 });
 
+describe("MCP client: a token store that fails", () => {
+  const clientWith = (app: ReturnType<typeof setup>["app"], store: MemoryTokenStore) =>
+    new ErrandkiteClient({ baseUrl: BASE, signer: AGENT, maxRewardUsd: "1", store, fetch: (input, init) => Promise.resolve(app.request(String(input), init)) });
+
+  it("pays nothing when the saved tokens cannot be read", async () => {
+    // A damaged tokens file used to be noticed only after the payment, when saving the new token failed.
+    const { app } = setup();
+    const store = new (class extends MemoryTokenStore {
+      override async list(): Promise<never> {
+        throw new SyntaxError("Unexpected end of JSON input");
+      }
+    })();
+    await expect(clientWith(app, store).postBounty({ question: QUESTION, reward_usd: "0.10" })).rejects.toThrow(/Unexpected end of JSON input.*nothing was paid/);
+    expect(app.facilitator.settleCalls).toBe(0);
+  });
+
+  it("reports a paid bounty as posted when its token cannot be saved, and can still manage it", async () => {
+    // Reporting a failure here made the agent post, and pay, again.
+    const { app } = setup();
+    const store = new (class extends MemoryTokenStore {
+      override async save(): Promise<never> {
+        throw new Error("EACCES: permission denied");
+      }
+    })();
+    const client = clientWith(app, store);
+
+    const posted = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    expect(posted).toMatchObject({ status: "open", warning: expect.stringMatching(/do not post it again.*EACCES/) });
+    expect(app.facilitator.settleCalls).toBe(1);
+    expect(posted).not.toHaveProperty("manage_token");
+    expect(await client.listMyBounties()).toMatchObject([{ id: posted.id }]);
+    expect(await client.cancelBounty(posted.id)).toMatchObject({ status: "refunded" });
+  });
+});
+
 describe("MCP client: signing terms beyond the amount", () => {
   /** A client whose server rewrites the first accepted requirement of every 402. */
   function tampered(change: (requirement: Record<string, unknown>) => void) {

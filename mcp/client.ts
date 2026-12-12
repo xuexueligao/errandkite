@@ -89,6 +89,8 @@ export class ErrandkiteClient {
   private readonly fetchImpl: typeof fetch;
   private readonly maxRewardUnits: bigint;
   private readonly options: ClientOptions;
+  /** Paid bounties whose token the store failed to write; usable until this process exits. */
+  private readonly unsaved = new Map<string, SavedBounty>();
 
   constructor(options: ClientOptions) {
     this.options = options;
@@ -127,7 +129,7 @@ export class ErrandkiteClient {
   }
 
   private async owned(id: string): Promise<SavedBounty> {
-    const saved = await this.options.store.get(id);
+    const saved = this.unsaved.get(id) ?? (await this.options.store.get(id));
     if (!saved) throw new ErrandkiteError(`No manage token for ${id}. Only bounties posted from this MCP server can be managed here.`);
     return saved;
   }
@@ -174,6 +176,13 @@ export class ErrandkiteClient {
     const signer = this.options.signer;
     if (!signer) throw new ErrandkiteError("No payer wallet is configured. Set ERRANDKITE_PAYER_KEY to a Kite testnet private key holding pieUSD.");
 
+    // A token store that cannot be read cannot take the new token either; find out before paying.
+    try {
+      await this.options.store.list();
+    } catch (err) {
+      throw new ErrandkiteError(`Cannot read the saved manage tokens: ${(err as Error).message}. Fix the token file first; nothing was paid.`);
+    }
+
     const body = JSON.stringify({ question: input.question, reward_usd: input.reward_usd, ttl_seconds: input.ttl_seconds, source: input.source ?? "agent" });
     const init = { method: "POST", headers: { "content-type": "application/json" }, body };
 
@@ -210,8 +219,20 @@ export class ErrandkiteClient {
       this.fail(paid.status, paid.body);
     }
     const created = paid.body as { id: string; manage_token: string; reward_usd: string; expires_at: number; payment_tx: string; status: string };
-    await this.options.store.save({ id: created.id, manage_token: created.manage_token, question: input.question, reward_usd: created.reward_usd, posted_at: Math.floor(Date.now() / 1000) });
+    // The reward is paid from here on, so nothing below may report the post as failed:
+    // an agent that retries would pay for a second bounty.
+    const saved = { id: created.id, manage_token: created.manage_token, question: input.question, reward_usd: created.reward_usd, posted_at: Math.floor(Date.now() / 1000) };
+    let warning: string | undefined;
+    try {
+      await this.options.store.save(saved);
+    } catch (err) {
+      this.unsaved.set(saved.id, saved);
+      warning =
+        `The bounty is paid and live; do not post it again. Its manage token could not be saved (${(err as Error).message}), ` +
+        "so it can be read, accepted or cancelled only until this MCP server restarts; after that it is refunded when it expires.";
+    }
     return {
+      ...(warning ? { warning } : {}),
       id: created.id,
       status: created.status,
       reward_usd: created.reward_usd,
@@ -265,6 +286,7 @@ export class ErrandkiteClient {
   }
 
   async listMyBounties() {
-    return (await this.options.store.list()).map(({ manage_token: _hidden, ...rest }) => ({ ...rest, page_url: this.pageUrl(rest.id) }));
+    const stored = await this.options.store.list();
+    return [...this.unsaved.values(), ...stored].map(({ manage_token: _hidden, ...rest }) => ({ ...rest, page_url: this.pageUrl(rest.id) }));
   }
 }
