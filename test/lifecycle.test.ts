@@ -294,6 +294,65 @@ describe("payouts survive failures without paying twice", () => {
     expect(chain.paid()).toHaveLength(2); // one per bounty
   });
 
+  /**
+   * The request stores its signed transaction, and before its own broadcast
+   * answers, the cron job sends the same bytes. The node then answers the
+   * request "nonce used", because the nonce was used by that very transaction.
+   */
+  function cronSendsFirst(chain: FakeChain, app: App, afterCron = () => {}) {
+    const send = chain.broadcast.bind(chain);
+    let first = true;
+    chain.broadcast = async (raw) => {
+      if (!first) return send(raw);
+      first = false;
+      await app.runSweep();
+      afterCron();
+      return "nonce_used";
+    };
+  }
+
+  it("pays once when the cron job sends the transaction first and it is mined before the request hears back", async () => {
+    const chain = new FakeChain();
+    chain.mineOnBroadcast = false;
+    const app = makeApp({ chain });
+    cronSendsFirst(chain, app, () => chain.mine());
+    const { id } = await acceptedBounty(app);
+
+    await app.runSweep();
+    await app.runSweep();
+    expect(chain.paid()).toHaveLength(1);
+    expect(chain.signed).toHaveLength(1);
+    expect(await dbRow(id)).toMatchObject({ status: "paid", transfer_tx: chain.signed[0].hash });
+  });
+
+  it("keeps the payout hash when the cron job has already confirmed it", async () => {
+    const chain = new FakeChain();
+    const app = makeApp({ chain });
+    cronSendsFirst(chain, app);
+    const { id } = await acceptedBounty(app);
+
+    expect(await dbRow(id)).toMatchObject({ status: "paid", transfer_tx: chain.signed[0].hash, transfer_error: null });
+    expect(chain.paid()).toHaveLength(1);
+  });
+
+  it("signs again on the next run when another transaction really did take the nonce", async () => {
+    const chain = new FakeChain();
+    const app = makeApp({ chain });
+    const send = chain.broadcast.bind(chain);
+    let first = true;
+    chain.broadcast = async (raw) => {
+      if (!first) return send(raw);
+      first = false;
+      chain.mined.set(chain.signed[0].nonce, "0xsomeoneelse" as `0x${string}`);
+      return "nonce_used";
+    };
+    const { id } = await acceptedBounty(app);
+
+    await app.runSweep();
+    expect((await dbRow(id)).status).toBe("paid");
+    expect(chain.signed).toHaveLength(2);
+  });
+
   it("a reverted transfer is retried with a new transaction", async () => {
     const chain = new FakeChain();
     chain.revertNext = 1;

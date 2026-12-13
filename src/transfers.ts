@@ -44,7 +44,8 @@ async function recordError(db: D1Database, id: string, message: string, now: num
  * - Signed but not seen on chain: re-broadcast the same bytes. Same nonce,
  *   same transaction, so it can be mined at most once.
  * - The nonce was taken by another transaction and ours is not on chain: ours
- *   can never be mined, so it is safe to sign a new one.
+ *   can never be mined, so it is safe to sign a new one. This is decided only
+ *   for a transaction stored before this run, after looking its hash up.
  * - Reverted: counts as a failed attempt; a new one is signed until
  *   MAX_TRANSFER_ATTEMPTS is reached.
  */
@@ -138,11 +139,10 @@ export async function advanceTransfer(
   console.log(JSON.stringify({ event: `${kind.label}_signed`, bounty_id: bounty.id, tx: signed.hash, to: bounty.transfer_to }));
 
   try {
-    const sent = await transfers.broadcast(signed.raw);
-    if (sent === "nonce_used") {
-      await discard(signed.hash, `${kind.label} nonce was taken by another transaction`);
-      return "pending";
-    }
+    // "nonce_used" may be about this very transaction: the cron job can send the
+    // stored bytes, and have them mined, before this call reaches the node. So
+    // keep it; the next run looks the hash up and drops it only if it is not on chain.
+    if ((await transfers.broadcast(signed.raw)) === "nonce_used") return "pending";
   } catch (err) {
     // Unknown whether it reached the node. The stored bytes are re-sent next time.
     await recordError(db, bounty.id, `broadcast failed: ${(err as Error).message}`, now);
