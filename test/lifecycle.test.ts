@@ -353,6 +353,35 @@ describe("payouts survive failures without paying twice", () => {
     expect(chain.signed).toHaveLength(2);
   });
 
+  it("pays both bounties when their payouts are signed as the very same transaction", async () => {
+    const chain = new FakeChain();
+    const app = makeApp({ chain });
+    // Same payee and reward, signed before either is broadcast: the same nonce
+    // and fees give byte-for-byte the same transaction, and it can pay only once.
+    const sign = chain.sign.bind(chain);
+    let firstSignature: Awaited<ReturnType<typeof sign>> | undefined;
+    let calls = 0;
+    chain.sign = async (to, amount) => {
+      calls++;
+      if (calls === 1) return (firstSignature = await sign(to, amount));
+      if (calls === 2) return firstSignature!;
+      return sign(to, amount);
+    };
+    chain.mineOnBroadcast = false;
+
+    const a = await acceptedBounty(app);
+    const b = await acceptedBounty(app);
+    for (let run = 0; run < 3; run++) {
+      chain.mine();
+      await app.runSweep();
+    }
+
+    const rows = [await dbRow(a.id), await dbRow(b.id)];
+    expect(rows.map((r) => r.status)).toEqual(["paid", "paid"]);
+    expect(new Set(rows.map((r) => r.transfer_tx)).size).toBe(2);
+    expect(chain.paid()).toHaveLength(2);
+  });
+
   it("a reverted transfer is retried with a new transaction", async () => {
     const chain = new FakeChain();
     chain.revertNext = 1;

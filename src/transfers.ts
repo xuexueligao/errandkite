@@ -40,7 +40,8 @@ async function recordError(db: D1Database, id: string, message: string, now: num
  * stands. Safe to call again at any time, from a request or from the cron job:
  *
  * - No signed transaction yet: sign, store hash and raw bytes, then broadcast.
- *   Only the caller that stores first broadcasts.
+ *   Only the caller that stores first broadcasts, and one transaction is stored
+ *   for one bounty only.
  * - Signed but not seen on chain: re-broadcast the same bytes. Same nonce,
  *   same transaction, so it can be mined at most once.
  * - The nonce was taken by another transaction and ours is not on chain: ours
@@ -128,14 +129,20 @@ export async function advanceTransfer(
     return "failed";
   }
 
+  // Two bounties with the same payee and reward, signed before either was
+  // broadcast, can get the very same transaction. It moves the reward once, so
+  // only one of them may claim it.
   const stored = await db
     .prepare(
       `UPDATE bounties SET transfer_tx = ?, transfer_raw = ?, transfer_attempts = transfer_attempts + 1, updated_at = ?
-       WHERE id = ? AND status = ? AND transfer_tx IS NULL`,
+       WHERE id = ? AND status = ? AND transfer_tx IS NULL
+         AND NOT EXISTS (SELECT 1 FROM bounties WHERE transfer_tx = ?)`,
     )
-    .bind(signed.hash, signed.raw, now, bounty.id, bounty.status)
+    .bind(signed.hash, signed.raw, now, bounty.id, bounty.status, signed.hash)
     .run();
-  if (stored.meta.changes !== 1) return "pending"; // Lost the race; the winner broadcasts.
+  // Lost the race for this bounty or for this transaction. Whoever stored first
+  // broadcasts; a bounty left unsigned gets the next nonce on a later run.
+  if (stored.meta.changes !== 1) return "pending";
   console.log(JSON.stringify({ event: `${kind.label}_signed`, bounty_id: bounty.id, tx: signed.hash, to: bounty.transfer_to }));
 
   try {
