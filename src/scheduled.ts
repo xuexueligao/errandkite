@@ -1,7 +1,7 @@
 import { defaultEscrowReader, defaultTransfers } from "./app.js";
 import type { EscrowReader } from "./chain.js";
 import { loadConfig, type Config } from "./config.js";
-import { expireBounties, listPendingTransfers } from "./db.js";
+import { deferTransfer, expireBounties, listPendingTransfers } from "./db.js";
 import type { Env } from "./env.js";
 import { LOW_GAS_WEI, type EscrowStatus } from "./ledger.js";
 import { pruneRateHits } from "./ratelimit.js";
@@ -49,6 +49,7 @@ export async function sweep(env: Env, deps: SweepDeps = {}): Promise<SweepReport
   for (const bounty of await listPendingTransfers(env.DB, TRANSFERS_PER_RUN)) {
     try {
       outcomes[bounty.id] = await advanceTransfer(env.DB, transfers, bounty, now(), deps.transferWaitMs ?? 10_000);
+      if (outcomes[bounty.id] === "pending") await deferTransfer(env.DB, bounty.id, now());
     } catch (err) {
       outcomes[bounty.id] = "failed";
       console.error(JSON.stringify({ event: "transfer_error", bounty_id: bounty.id, message: (err as Error).message }));

@@ -208,7 +208,15 @@ export async function expireBounties(db: D1Database, now: number): Promise<numbe
   return result.meta.changes;
 }
 
-/** Bounties whose payout or refund has not been confirmed yet, oldest first. */
+/**
+ * Moves a bounty whose transfer is still in flight to the back of the queue, so
+ * ten stuck transfers cannot occupy every cron run and starve newer refunds.
+ */
+export async function deferTransfer(db: D1Database, id: string, now: number): Promise<void> {
+  await db.prepare(`UPDATE bounties SET updated_at = ? WHERE id = ? AND status IN ('accepting', 'refunding')`).bind(now, id).run();
+}
+
+/** Bounties whose payout or refund has not been confirmed yet, least recently tried first. */
 export async function listPendingTransfers(db: D1Database, limit: number): Promise<BountyRow[]> {
   const { results } = await db
     .prepare(`SELECT * FROM bounties WHERE status IN ('accepting', 'refunding') ORDER BY updated_at ASC, id ASC LIMIT ?`)

@@ -424,6 +424,32 @@ describe("payouts survive failures without paying twice", () => {
   });
 });
 
+describe("stuck transfers do not starve the queue", () => {
+  it("a refund still goes out when ten older transfers are stuck in the mempool", async () => {
+    const chain = new FakeChain();
+    chain.mineOnBroadcast = false;
+    const app = makeApp({ chain });
+    const start = app.clock.now;
+    for (let i = 0; i < 10; i++) {
+      const hash = `0x${(i + 1).toString(16).padStart(64, "0")}` as `0x${string}`;
+      chain.mempool.set(hash, { hash, raw: "0x00", to: ALICE as `0x${string}`, amount: 1n, nonce: 100 + i });
+      await env.DB.prepare(
+        `INSERT INTO bounties (id, status, question, reward_usd, reward_units, network, asset, source, manage_token_hash, payer, transfer_to, transfer_tx, created_at, expires_at, updated_at)
+         VALUES (?, 'accepting', 'q', '0.10', '1', 'eip155:2368', '0x0', 'agent', 'h', ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(`bty_stuck${i}`, PAYER, ALICE, hash, start - 1000, start + TTL, start - 500 + i)
+        .run();
+    }
+    const { id } = await postBounty(app);
+    app.clock.now += TTL;
+    await app.runSweep(); // ten stuck ones are tried and moved back
+    app.clock.now += 60;
+    chain.mineOnBroadcast = true;
+    await app.runSweep();
+    expect((await dbRow(id)).status).toBe("refunded");
+  });
+});
+
 describe("refunds", () => {
   it("refunds an expired bounty nobody answered to the payer", async () => {
     const app = makeApp();
