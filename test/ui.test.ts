@@ -3,11 +3,20 @@ import { describe, expect, it } from "vitest";
 import bountyJs from "../public/bounty.js?raw";
 import listJs from "../public/list.js?raw";
 import uiJs from "../public/ui.js?raw";
-import { canAnswer, describeError, fetchJson, h, shortHex, statusLabel, timeAgo, timeLeft, validateAnswerForm } from "../public/ui.js";
+import { canAnswer, describeError, fetchJson, h, shortHex, statusLabel, timeAgo, timeLeft, validateAnswerForm, payerRecordText } from "../public/ui.js";
 import { makeApp, paymentHeaderFor, postJson } from "./helpers.js";
 
 const NOW = 1_800_000_000;
 const ADDRESS = "0x0000000000000000000000000000000000000b0b";
+
+describe("payerRecordText", () => {
+  it("states the outcome without treating a missing record as a good one", () => {
+    expect(payerRecordText({ accepted: 3, refunded: 1 })).toBe("Accepted an answer in 3 of 4 answered bounties");
+    expect(payerRecordText({ accepted: 0, refunded: 1 })).toBe("Accepted an answer in 0 of 1 answered bounty");
+    expect(payerRecordText({ accepted: 0, refunded: 0 })).toBe("No answered bounties finished yet");
+    expect(payerRecordText(null)).toBe("Unknown");
+  });
+});
 
 describe("page helpers", () => {
   it.each([
@@ -161,7 +170,7 @@ describe("pages and the API they read", () => {
     for (const field of fields) expect(list.bounties[0]).toHaveProperty(field);
 
     const detail = (await (await app.request(`/api/bounties/${list.bounties[0].id}`)).json()) as { bounty: Record<string, unknown> };
-    for (const field of fields) expect(detail.bounty).toHaveProperty(field);
+    for (const field of [...fields, "payer_record"]) expect(detail.bounty).toHaveProperty(field);
 
     const answered = (await (await app.request(`/api/bounties/${list.bounties[0].id}/answers`, postJson({ answer: "Yes.", payout_address: ADDRESS }))).json()) as {
       answer: Record<string, unknown>;

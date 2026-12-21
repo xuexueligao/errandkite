@@ -74,6 +74,17 @@ export function formatReward(rewardUsd, symbol = "pieUSD") {
   return `${rewardUsd} ${symbol}`;
 }
 
+/**
+ * Says how the payer's answered bounties ended, from `payer_record`. The payer
+ * reads the answers before choosing one, so people should know this first.
+ */
+export function payerRecordText(record) {
+  if (!record) return "Unknown";
+  const total = record.accepted + record.refunded;
+  if (total === 0) return "No answered bounties finished yet";
+  return `Accepted an answer in ${record.accepted} of ${total} answered ${total === 1 ? "bounty" : "bounties"}`;
+}
+
 export function shortHex(value) {
   return typeof value === "string" && value.length > 14 ? `${value.slice(0, 8)}…${value.slice(-6)}` : String(value ?? "");
 }

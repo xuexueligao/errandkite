@@ -450,6 +450,52 @@ describe("stuck transfers do not starve the queue", () => {
   });
 });
 
+describe("the payer's record", () => {
+  // The poster reads all answers first and is refunded in full by accepting
+  // none, so an answerer needs to see how this payer treated earlier answers.
+  const record = async (app: App, id: string) => (await publicBounty(app, id)).payer_record;
+
+  it("counts accepted and refunded bounties that had answers, and nothing else", async () => {
+    const app = makeApp();
+    const paid = await postBounty(app);
+    await accept(app, paid.id, paid.manage_token, await answerId(app, paid.id, ALICE));
+
+    const ignored = await postBounty(app);
+    await answerId(app, ignored.id, ALICE);
+    await answerId(app, ignored.id, BOB); // two answers, still one bounty
+    await postBounty(app); // expires with no answer
+    const cancelled = await postBounty(app);
+    await app.request(`/api/bounties/${cancelled.id}/cancel`, postJson({}, auth(cancelled.manage_token)));
+    app.clock.now += TTL;
+    await app.runSweep();
+
+    const current = await postBounty(app);
+    await answerId(app, current.id, ALICE); // still running, not a result yet
+    expect(await record(app, current.id)).toEqual({ accepted: 1, refunded: 1 });
+  });
+
+  it("starts at zero, does not mix payers, and does not expose anything about the answers", async () => {
+    const app = makeApp();
+    app.facilitator.settleResult = { success: true, payer: "0x2222222222222222222222222222222222222222", transaction: SETTLE_TX, network: "eip155:2368" };
+    const other = await postBounty(app);
+    await answerId(app, other.id, ALICE);
+    app.clock.now += TTL;
+    await app.runSweep();
+
+    app.facilitator.settleResult = { success: true, payer: PAYER, transaction: SETTLE_TX, network: "eip155:2368" };
+    const first = await postBounty(app);
+    expect(await record(app, first.id)).toEqual({ accepted: 0, refunded: 0 });
+    expect(await record(app, other.id)).toEqual({ accepted: 0, refunded: 1 });
+  });
+
+  it("is null when the payer is unknown", async () => {
+    const app = makeApp();
+    const { id } = await postBounty(app);
+    await env.DB.prepare("UPDATE bounties SET payer = NULL WHERE id = ?").bind(id).run();
+    expect(await record(app, id)).toBeNull();
+  });
+});
+
 describe("refunds", () => {
   it("refunds an expired bounty nobody answered to the payer", async () => {
     const app = makeApp();

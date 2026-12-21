@@ -91,7 +91,8 @@ server.registerTool(
   "get_answers",
   {
     title: "Read the answers to your bounty",
-    description: "Answers people sent to a bounty you posted. Each has an id to pass to accept_answer.",
+    description: "Answers people sent to a bounty you posted. Each has an id to pass to accept_answer. " +
+      "If you let an answered bounty expire without accepting one, you are refunded, and the bounty page shows people that your wallet did so.",
     inputSchema: { bounty_id: bountyId },
   },
   ({ bounty_id }) =>

@@ -101,6 +101,34 @@ export async function getBountyWithCount(db: D1Database, id: string): Promise<Bo
     .first<BountyWithCount>();
 }
 
+/** How a payer's bounties that got at least one answer ended. */
+export interface PayerRecord {
+  /** An answer was accepted; the reward is paid or on its way. */
+  accepted: number;
+  /** Nobody's answer was accepted, and the reward went back to the payer. */
+  refunded: number;
+}
+
+/**
+ * The payer reads every answer before deciding, and gets the whole reward back
+ * by accepting none. This is what lets people see that before they do the work.
+ * Bounties nobody answered (expired or cancelled) say nothing about that, so
+ * they are left out.
+ */
+export async function payerRecord(db: D1Database, payer: string): Promise<PayerRecord> {
+  const row = await db
+    .prepare(
+      `SELECT COALESCE(SUM(status IN ('accepting', 'paid')), 0) AS accepted,
+              COALESCE(SUM(status IN ('refunding', 'refunded')), 0) AS refunded
+       FROM bounties
+       WHERE payer = ? AND status IN ('accepting', 'paid', 'refunding', 'refunded')
+         AND EXISTS (SELECT 1 FROM answers WHERE bounty_id = bounties.id)`,
+    )
+    .bind(payer)
+    .first<PayerRecord>();
+  return { accepted: row?.accepted ?? 0, refunded: row?.refunded ?? 0 };
+}
+
 export async function listPublicBounties(
   db: D1Database,
   options: { status?: BountyStatus; limit: number; before?: number; beforeId?: string },

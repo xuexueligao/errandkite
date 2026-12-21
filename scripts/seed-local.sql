@@ -28,3 +28,17 @@ VALUES
 UPDATE bounties
 SET transfer_tx = '0x' || hex(zeroblob(32)), transfer_to = '0x0000000000000000000000000000000000000b0B', accepted_answer_id = 'ans_demo'
 WHERE id = 'bty_00000000000000000000000000000002';
+
+-- A bounty the same payer let expire although someone answered it, and the
+-- answers behind both finished ones, so the "Poster's record" line has data.
+INSERT INTO bounties (id, status, question, reward_usd, reward_units, network, asset, source, manage_token_hash,
+                      payer, payment_tx, created_at, expires_at, updated_at, transfer_to, transfer_tx)
+SELECT 'bty_00000000000000000000000000000003', 'refunded', 'Does this paragraph sound like a person wrote it?',
+       reward_usd, reward_units, network, asset, source, manage_token_hash,
+       payer, payment_tx, unixepoch() - 180000, unixepoch() - 93600, unixepoch() - 93600, payer, transfer_tx
+FROM bounties WHERE id = 'bty_00000000000000000000000000000002';
+
+INSERT INTO answers (id, bounty_id, body, payout_address, created_at)
+VALUES
+  ('ans_demo', 'bty_00000000000000000000000000000002', 'The second one; the first turns into a blob.', '0x0000000000000000000000000000000000000b0B', unixepoch() - 80000),
+  ('ans_demo2', 'bty_00000000000000000000000000000003', 'Mostly, except for the last sentence.', '0x0000000000000000000000000000000000000b0B', unixepoch() - 170000);

@@ -6,6 +6,7 @@ import {
   formatReward,
   h,
   MAX_ANSWER_CHARS,
+  payerRecordText,
   shortHex,
   statusLabel,
   timeAgo,
@@ -36,6 +37,7 @@ function renderBounty(b) {
     ...fact("Status", el("span", { class: `pill ${label.tone}` }, label.text)),
     ...fact("Answers", String(b.answer_count)),
     ...fact("Posted", `${timeAgo(b.created_at, t)} by ${b.source === "manual" ? "a person (test)" : "an agent"}`),
+    ...fact("Poster's record", payerRecordText(b.payer_record)),
     ...fact("Closes", canAnswer(b, t) ? timeLeft(b.expires_at, t) : new Date(b.expires_at * 1000).toLocaleString()),
   ];
   if (b.payment_tx) facts.push(...fact("Paid into escrow", txLink(b.payment_tx)));

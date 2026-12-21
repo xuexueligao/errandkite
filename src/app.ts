@@ -18,6 +18,7 @@ import {
   listPublicBounties,
   markAccepting,
   markCancelled,
+  payerRecord,
   PUBLIC_STATUSES,
   voidBounty,
   type BountyRow,
@@ -277,7 +278,7 @@ export function createApp(deps: AppDeps = {}) {
   app.get("/api/bounties/:id", async (c) => {
     const row = await getBountyWithCount(c.env.DB, c.req.param("id"));
     if (!row || !PUBLIC_STATUSES.includes(row.status)) return c.json(errorBody("not_found", "No such bounty."), 404);
-    return c.json({ bounty: publicBounty(row) });
+    return c.json({ bounty: { ...publicBounty(row), payer_record: row.payer ? await payerRecord(c.env.DB, row.payer) : null } });
   });
 
   // Public usage numbers and the escrow books checked against the wallet.
