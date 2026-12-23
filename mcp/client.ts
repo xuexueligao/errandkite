@@ -56,6 +56,24 @@ export interface ClientOptions {
   maxRewardUsd: string;
   store: TokenStore;
   fetch?: typeof fetch;
+  /** Unix seconds; injected in tests so the client and the server share one clock. */
+  now?: () => number;
+}
+
+/** list_my_bounties looks up the status of at most this many bounties, newest first. */
+export const MAX_STATUS_LOOKUPS = 50;
+/** Status lookups run this many at a time. */
+const LOOKUP_CONCURRENCY = 5;
+
+/** Statuses in which nothing is left for the poster to do. */
+const FINISHED_STATUSES = new Set(["paid", "refunding", "refunded"]);
+
+/** Where a listed bounty stands; "unknown" when the lookup failed, "not_checked" past MAX_STATUS_LOOKUPS. */
+interface BountyState {
+  status: string;
+  answer_count?: number;
+  expires_at?: number;
+  error?: string;
 }
 
 /** An error worth showing to the agent as is. */
@@ -285,8 +303,54 @@ export class ErrandkiteClient {
     return res.body.bounty;
   }
 
+  /**
+   * The bounties this MCP server posted, with where each one stands. An agent
+   * that starts a new session sees which bounties have answers waiting and
+   * when they expire: an answered bounty that is not accepted in time is
+   * refunded, nobody is paid, and the bounty page shows the payer accepted none.
+   * Bounties waiting for a decision come first, the most urgent first.
+   */
   async listMyBounties() {
-    const stored = await this.options.store.list();
-    return [...this.unsaved.values(), ...stored].map(({ manage_token: _hidden, ...rest }) => ({ ...rest, page_url: this.pageUrl(rest.id) }));
+    const now = this.options.now?.() ?? Math.floor(Date.now() / 1000);
+    const byId = new Map<string, SavedBounty>();
+    for (const saved of [...(await this.options.store.list()), ...this.unsaved.values()]) byId.set(saved.id, saved);
+    const mine = [...byId.values()].sort((a, b) => b.posted_at - a.posted_at);
+
+    const looked = new Map<string, BountyState>();
+    const queue = mine.slice(0, MAX_STATUS_LOOKUPS);
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        try {
+          const b = await this.getBounty(next.id);
+          looked.set(next.id, { status: b.status, answer_count: b.answer_count, expires_at: b.expires_at });
+        } catch (err) {
+          looked.set(next.id, { status: "unknown", error: (err as Error).message });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: LOOKUP_CONCURRENCY }, worker));
+
+    const items = mine.map(({ manage_token: _hidden, ...rest }) => {
+      const state: BountyState = looked.get(rest.id) ?? { status: "not_checked" };
+      const waiting = state.status === "answered" && typeof state.expires_at === "number" && state.expires_at > now;
+      return {
+        ...rest,
+        ...state,
+        ...(waiting
+          ? {
+              needs_decision: true,
+              next_step: `Read the answers with get_answers and accept one before ${new Date((state.expires_at as number) * 1000).toISOString()}. Otherwise the reward is refunded and nobody is paid.`,
+            }
+          : {}),
+        page_url: this.pageUrl(rest.id),
+      };
+    });
+    const rank = (i: (typeof items)[number]) => (i.needs_decision ? 0 : FINISHED_STATUSES.has(i.status) ? 2 : 1);
+    items.sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? a.expires_at! - b.expires_at! : b.posted_at - a.posted_at));
+    return {
+      needs_decision: items.filter((i) => i.needs_decision).length,
+      ...(mine.length > MAX_STATUS_LOOKUPS ? { note: `Status was looked up for the ${MAX_STATUS_LOOKUPS} most recent bounties only; use get_bounty for older ones.` } : {}),
+      bounties: items,
+    };
   }
 }

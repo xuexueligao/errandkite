@@ -121,7 +121,13 @@ server.registerTool(
 
 server.registerTool(
   "list_my_bounties",
-  { title: "List my bounties", description: "Bounties posted from this MCP server (their manage tokens are stored locally).", inputSchema: {} },
+  {
+    title: "List my bounties",
+    description:
+      "Bounties posted from this MCP server, with their status, answer count and expiry. Those with answers waiting for your decision come first, " +
+      "soonest to expire first; check this when you start, so an answered bounty does not expire unaccepted.",
+    inputSchema: {},
+  },
   () => run(() => client.listMyBounties()),
 );
 

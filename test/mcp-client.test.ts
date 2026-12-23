@@ -2,7 +2,7 @@ import type { PaymentPayload, PaymentRequirements, VerifyResponse } from "@x402/
 import { getAddress, verifyTypedData, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { ErrandkiteClient, ErrandkiteError, MemoryTokenStore, usdToUnits } from "../mcp/client.ts";
+import { ErrandkiteClient, ErrandkiteError, MAX_STATUS_LOOKUPS, MemoryTokenStore, usdToUnits } from "../mcp/client.ts";
 import { makeApp } from "./helpers.js";
 
 // A throwaway key for tests only (never funded).
@@ -58,6 +58,7 @@ function setup(options: { maxRewardUsd?: string; signer?: null } = {}) {
     maxRewardUsd: options.maxRewardUsd ?? "1",
     store,
     fetch: (input, init) => Promise.resolve(app.request(String(input), init)),
+    now: () => app.clock.now,
   });
   return { app, client, store, seen };
 }
@@ -81,7 +82,7 @@ describe("MCP client: post_bounty", () => {
 
     const saved = await store.get(posted.id);
     expect(saved?.manage_token).toMatch(/^mt_[0-9a-f]{64}$/);
-    expect(await client.listMyBounties()).toEqual([expect.not.objectContaining({ manage_token: expect.anything() })]);
+    expect((await client.listMyBounties()).bounties).toEqual([expect.not.objectContaining({ manage_token: expect.anything() })]);
   });
 
   it("is refused by the server when the signature does not match the terms", async () => {
@@ -168,7 +169,7 @@ describe("MCP client: a token store that fails", () => {
     expect(posted).toMatchObject({ status: "open", warning: expect.stringMatching(/do not post it again.*EACCES/) });
     expect(app.facilitator.settleCalls).toBe(1);
     expect(posted).not.toHaveProperty("manage_token");
-    expect(await client.listMyBounties()).toMatchObject([{ id: posted.id }]);
+    expect((await client.listMyBounties()).bounties).toMatchObject([{ id: posted.id, status: "open" }]);
     expect(await client.cancelBounty(posted.id)).toMatchObject({ status: "refunded" });
   });
 });
@@ -307,6 +308,73 @@ describe("MCP client: managing a bounty", () => {
     const { id } = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
     await expect(client.acceptAnswer(id, "ans_nope")).rejects.toMatchObject({ status: 404, code: "not_found" });
     await expect(client.getBounty("bty_ffffffffffffffffffffffffffffffff")).rejects.toBeInstanceOf(ErrandkiteError);
+  });
+});
+
+describe("MCP client: list_my_bounties", () => {
+  const answer = (app: ReturnType<typeof setup>["app"], id: string, address = ANSWERER) =>
+    app.request(`/api/bounties/${id}/answers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ answer: "Yes, about 3 s on 4G.", payout_address: address }),
+    });
+
+  it("shows which bounties wait for a decision, soonest deadline first", async () => {
+    // A new agent session sees its bounties here. It used to get only the
+    // question and a link, so an answered bounty could expire unnoticed:
+    // refunded, nobody paid, and the payer's record shows no answer accepted.
+    const { app, client } = setup();
+    const quiet = await client.postBounty({ question: QUESTION, reward_usd: "0.10", ttl_seconds: 3600 });
+    const later = await client.postBounty({ question: QUESTION, reward_usd: "0.10", ttl_seconds: 7200 });
+    const soon = await client.postBounty({ question: QUESTION, reward_usd: "0.10", ttl_seconds: 1800 });
+    const done = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    for (const b of [later, soon, done]) expect((await answer(app, b.id)).status).toBe(201);
+    await client.acceptAnswer(done.id, (await client.getAnswers(done.id)).answers[0].id);
+
+    const list = await client.listMyBounties();
+    expect(list.needs_decision).toBe(2);
+    expect(list.bounties.map((b) => b.id)).toEqual([soon.id, later.id, quiet.id, done.id]);
+    expect(list.bounties[0]).toMatchObject({ status: "answered", answer_count: 1, expires_at: soon.expires_at, needs_decision: true });
+    expect(list.bounties[0].next_step).toContain(new Date(soon.expires_at * 1000).toISOString());
+    expect(list.bounties[2]).toMatchObject({ status: "open", answer_count: 0 });
+    expect(list.bounties[2]).not.toHaveProperty("needs_decision");
+    expect(list.bounties[3]).toMatchObject({ status: "paid" });
+    for (const b of list.bounties) expect(b).not.toHaveProperty("manage_token");
+  });
+
+  it("does not ask for a decision once the deadline has passed", async () => {
+    const { app, client } = setup();
+    const { id } = await client.postBounty({ question: QUESTION, reward_usd: "0.10", ttl_seconds: 600 });
+    await answer(app, id);
+    app.clock.now += 600; // expired, the cron job has not refunded it yet
+    const list = await client.listMyBounties();
+    expect(list.needs_decision).toBe(0);
+    expect(list.bounties[0]).toMatchObject({ status: "answered" });
+    expect(list.bounties[0]).not.toHaveProperty("needs_decision");
+  });
+
+  it("still lists a bounty whose status cannot be read", async () => {
+    const store = new MemoryTokenStore();
+    await store.save({ id: `bty_${"a".repeat(32)}`, manage_token: `mt_${"0".repeat(64)}`, question: QUESTION, reward_usd: "0.10", posted_at: 1 });
+    const client = new ErrandkiteClient({ baseUrl: BASE, signer: null, maxRewardUsd: "1", store, fetch: async () => { throw new Error("offline"); } });
+    const list = await client.listMyBounties();
+    expect(list.bounties).toMatchObject([{ status: "unknown", error: expect.stringContaining("offline") }]);
+  });
+
+  it("looks up only the most recent bounties and says so", async () => {
+    const store = new MemoryTokenStore();
+    for (let i = 0; i < MAX_STATUS_LOOKUPS + 2; i++) {
+      await store.save({ id: `bty_${i.toString(16).padStart(32, "0")}`, manage_token: `mt_${"0".repeat(64)}`, question: QUESTION, reward_usd: "0.10", posted_at: i });
+    }
+    let calls = 0;
+    const client = new ErrandkiteClient({
+      baseUrl: BASE, signer: null, maxRewardUsd: "1", store,
+      fetch: async () => { calls++; return new Response(JSON.stringify({ error: { code: "not_found", message: "No such bounty." } }), { status: 404 }); },
+    });
+    const list = await client.listMyBounties();
+    expect(calls).toBe(MAX_STATUS_LOOKUPS);
+    expect(list.note).toContain(String(MAX_STATUS_LOOKUPS));
+    expect(list.bounties.filter((b) => b.status === "not_checked").map((b) => b.posted_at)).toEqual([1, 0]);
   });
 });
 
