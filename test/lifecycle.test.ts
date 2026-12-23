@@ -72,6 +72,10 @@ describe("answering", () => {
     ["bad checksum", { answer: "ok", payout_address: "0x0000000000000000000000000000000000000b0B" }, "payout_address"],
     ["zero address", { answer: "ok", payout_address: "0x0000000000000000000000000000000000000000" }, "payout_address"],
     ["platform wallet", { answer: "ok", payout_address: PAY_TO }, "payout_address"],
+    // pieUSD accepts a transfer to its own contract and the tokens can never leave:
+    // 5 pieUSD already sit there on Kite testnet, sent on 2026-11-21.
+    ["pieUSD token contract", { answer: "ok", payout_address: "0x38129cf4CE5E183eFF248F42A7D345Bb1B47621A" }, "payout_address"],
+    ["pieUSD token contract, lower case", { answer: "ok", payout_address: "0x38129cf4ce5e183eff248f42a7d345bb1b47621a" }, "payout_address"],
   ])("rejects %s with 400", async (_name, body, field) => {
     const app = makeApp();
     const { id } = await postBounty(app);

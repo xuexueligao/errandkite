@@ -88,6 +88,8 @@ export type AnswerParseResult = { ok: true; value: AnswerInput } | { ok: false; 
 /**
  * Validates an answer. The payout address must be a valid EVM address; a
  * mixed-case address must also pass the EIP-55 checksum, which catches typos.
+ * It must not be the stablecoin's own contract: pieUSD accepts a transfer to
+ * itself, and the reward would be stuck there for good.
  */
 export function parseAnswerInput(body: unknown, config: Config): AnswerParseResult {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
@@ -112,6 +114,9 @@ export function parseAnswerInput(body: unknown, config: Config): AnswerParseResu
     payoutAddress = getAddress(address);
     if (payoutAddress === zeroAddress) errors.push({ field: "payout_address", message: "must not be the zero address" });
     else if (payoutAddress === config.payTo) errors.push({ field: "payout_address", message: "must not be the platform escrow wallet" });
+    else if (payoutAddress === getAddress(config.chain.assetAddress)) {
+      errors.push({ field: "payout_address", message: `must be your wallet, not the ${config.chain.assetSymbol} token contract` });
+    }
   }
 
   if (errors.length > 0 || payoutAddress === null) return { ok: false, errors };

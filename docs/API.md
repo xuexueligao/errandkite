@@ -118,7 +118,7 @@
 | 字段 | 规则 |
 |---|---|
 | `answer` | 1 到 2000 个字符 |
-| `payout_address` | Kite 测试网地址。大小写混合时必须通过 EIP-55 校验和（防手误）；不能是零地址或平台钱包 |
+| `payout_address` | Kite 测试网地址。大小写混合时必须通过 EIP-55 校验和（防手误）；不能是零地址、平台钱包或稳定币（pieUSD）合约本身：pieUSD 合约收下转给它自己的币，但转进去就再也转不出来 |
 
 返回 **201** `{ "answer": { "id": "ans_…", "bounty_id": "bty_…", "payout_address": "0x…（校验和格式）", "created_at": … } }`。第一个回答会把悬赏从 `open` 变成 `answered`。同一地址对同一悬赏只能答一次（不分大小写）；到期后返回 409 `bounty_closed`，即使定时任务还没跑。
 
