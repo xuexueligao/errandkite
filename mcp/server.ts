@@ -70,7 +70,8 @@ server.registerTool(
       "Ask people a small question only a human can answer (does this site load where you are, which design reads better, does this text sound machine-written). " +
       "Pays the reward in pieUSD on the Kite TESTNET via x402 from the configured wallet; it is held in escrow, paid to the answer you accept, " +
       `or refunded if you accept none before it expires. Max reward per bounty: ${settings.maxRewardUsd} pieUSD. ` +
-      "Do not include personal information in the question.",
+      "Do not include personal information in the question. " +
+      "If it fails with payment_outcome_unknown, the reward may already be paid: do not post the bounty again.",
     inputSchema: {
       question: z.string().min(10).max(1000).describe("What you want a person to check or judge. Be specific."),
       reward_usd: z.string().regex(/^\d+(\.\d+)?$/).describe('Reward as a decimal string, e.g. "0.10".'),

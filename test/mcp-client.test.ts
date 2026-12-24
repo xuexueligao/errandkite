@@ -155,6 +155,52 @@ describe("MCP client: a token store that fails", () => {
     expect(app.facilitator.settleCalls).toBe(0);
   });
 
+  // The server settles the payment before it answers, so a failure after the
+  // paid request may come after the money moved. Reported as a plain "could
+  // not reach Errandkite" or "HTTP 500", it made the agent post, and pay, again.
+  const afterPayment = (app: ReturnType<typeof setup>["app"], respond: (real: Response) => Response | Promise<Response>) =>
+    new ErrandkiteClient({
+      baseUrl: BASE, signer: AGENT, maxRewardUsd: "1", store: new MemoryTokenStore(),
+      fetch: async (input, init) => {
+        const real = await app.request(String(input), init);
+        return new Headers(init?.headers).has("PAYMENT-SIGNATURE") ? respond(real) : real;
+      },
+    });
+
+  it("says the reward may be paid when the response to the paid request is lost", async () => {
+    const { app } = setup();
+    const client = afterPayment(app, () => {
+      throw new TypeError("fetch failed: socket hang up");
+    });
+    const err = await client.postBounty({ question: QUESTION, reward_usd: "0.10" }).catch((e: unknown) => e);
+    expect(app.facilitator.settleCalls).toBe(1); // the server did take the payment
+    expect(err).toBeInstanceOf(ErrandkiteError);
+    expect(err).toMatchObject({ code: "payment_outcome_unknown" });
+    const message = (err as Error).message;
+    expect(message).toMatch(/socket hang up.*may already be paid: do not post this bounty again/);
+    expect(message).toContain(AGENT.address);
+    expect(message).toMatch(/nonce 0x[0-9a-f]{64}/);
+  });
+
+  it("passes on the bounty and payment of a server error after settlement", async () => {
+    const { app } = setup();
+    const details = { bounty_id: `bty_${"c".repeat(32)}`, payment_tx: `0x${"d".repeat(64)}` };
+    const client = afterPayment(app, () =>
+      Response.json({ error: { code: "activation_failed", message: "Payment settled but the bounty could not be opened. Keep this response.", details } }, { status: 500 }),
+    );
+    const err = await client.postBounty({ question: QUESTION, reward_usd: "0.10" }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "payment_outcome_unknown" });
+    expect((err as Error).message).toMatch(/HTTP 500: Payment settled.*do not post this bounty again/);
+    expect((err as Error).message).toContain(details.bounty_id);
+    expect((err as Error).message).toContain(details.payment_tx);
+  });
+
+  it("treats an unreadable success response as a possible payment", async () => {
+    const { app } = setup();
+    const client = afterPayment(app, () => new Response("<html>gateway</html>", { status: 201 }));
+    await expect(client.postBounty({ question: QUESTION, reward_usd: "0.10" })).rejects.toMatchObject({ code: "payment_outcome_unknown" });
+  });
+
   it("reports a paid bounty as posted when its token cannot be saved, and can still manage it", async () => {
     // Reporting a failure here made the agent post, and pay, again.
     const { app } = setup();

@@ -221,8 +221,30 @@ export class ErrandkiteClient {
     const requirement = this.pickRequirement(required, rewardUnits);
     const payload = await http.createPaymentPayload({ ...required, accepts: [requirement] });
 
-    // 3. Send the same body with the payment.
-    const paid = await this.call("/v1/bounties", { ...init, headers: { ...init.headers, ...http.encodePaymentSignatureHeader(payload) } });
+    // 3. Send the same body with the payment. From here the reward may be paid
+    // even when the response is lost or is a server error: the server settles
+    // before it answers. Such a failure must not read like "nothing happened",
+    // or the agent posts, and pays, again.
+    const { from, nonce } = (payload.payload as { authorization: { from: string; nonce: string } }).authorization;
+    const unknownOutcome = (what: string, extra: Record<string, unknown> = {}) =>
+      new ErrandkiteError(
+        `${what}. The payment was signed and sent, so the reward may already be paid: do not post this bounty again. ` +
+          `Check the payer wallet ${from} on KiteScan for a ${input.reward_usd} pieUSD transfer (EIP-3009 authorization nonce ${nonce}). ` +
+          "If it was paid, the bounty is open and is refunded to that wallet when it expires." +
+          (Object.keys(extra).length ? ` Details: ${JSON.stringify(extra)}` : ""),
+        undefined,
+        "payment_outcome_unknown",
+      );
+    let paid: { status: number; body: any; headers: Headers };
+    try {
+      paid = await this.call("/v1/bounties", { ...init, headers: { ...init.headers, ...http.encodePaymentSignatureHeader(payload) } });
+    } catch (err) {
+      throw unknownOutcome((err as Error).message);
+    }
+    if (paid.status >= 500 || (paid.status === 201 && typeof paid.body?.manage_token !== "string")) {
+      const error = paid.body?.error;
+      throw unknownOutcome(`Errandkite answered HTTP ${paid.status}${error?.message ? `: ${error.message}` : ""}`, error?.details ?? {});
+    }
     if (paid.status !== 201) {
       if (paid.status === 402) {
         const reason = (() => {
