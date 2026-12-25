@@ -3,7 +3,7 @@ import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";
 import { paymentPayer } from "../src/app.js";
 import { unitsToDecimal } from "../src/money.js";
-import { ANSWER_LIMITS, RATE_HIT_RETENTION_SECONDS } from "../src/ratelimit.js";
+import { ANSWER_LIMITS, clientNetwork, RATE_HIT_RETENTION_SECONDS } from "../src/ratelimit.js";
 import { escrowLedger, PENDING_PAYMENT_GRACE_SECONDS } from "../src/ledger.js";
 import { FakeChain } from "./fake-chain.js";
 import { FakeEscrow, makeApp, paymentHeaderFor, postJson } from "./helpers.js";
@@ -276,6 +276,40 @@ describe("answer rate limits", () => {
     expect(limited.status).toBe(429);
     // The same address in upper case is the same key.
     expect((await answer(app, ids[ANSWER_LIMITS.address.max], `0x${A.slice(2).toUpperCase()}`)).status).toBe(429);
+  });
+
+  // An IPv6 client gets a whole /64 (2^64 addresses) and can pick a new one per
+  // request. Counted per address, one person could fill every bounty's 50 answers.
+  it("counts an IPv6 client by its /64, however it writes or rotates the address", async () => {
+    const app = makeApp();
+    const { id } = await postBounty(app);
+    for (let i = 1; i <= ANSWER_LIMITS.ip.max; i++) expect((await answer(app, id, address(i), `2001:db8:1:2::${i.toString(16)}`)).status).toBe(201);
+
+    expect((await answer(app, id, address(100), "2001:db8:1:2:ffff:ffff:ffff:ffff")).status).toBe(429);
+    expect((await answer(app, id, address(101), "2001:0DB8:0001:0002:0000:0000:0000:0063")).status).toBe(429);
+    // The next /64 is another client.
+    expect((await answer(app, id, address(102), "2001:db8:1:3::1")).status).toBe(201);
+  });
+
+  it("counts an IPv4-mapped IPv6 address as the IPv4 client", async () => {
+    const app = makeApp();
+    const { id } = await postBounty(app);
+    for (let i = 1; i <= ANSWER_LIMITS.ip.max; i++) expect((await answer(app, id, address(i), "203.0.113.9")).status).toBe(201);
+    expect((await answer(app, id, address(100), "::ffff:203.0.113.9")).status).toBe(429);
+    expect((await answer(app, id, address(101), "::ffff:cb00:7109")).status).toBe(429);
+  });
+
+  it("reduces an address to the client it stands for", () => {
+    expect(clientNetwork(" 203.0.113.7 ")).toBe("203.0.113.7");
+    expect(clientNetwork("2001:db8:1:2::63")).toBe("2001:db8:1:2::/64");
+    expect(clientNetwork("2001:DB8:0:0:8:800:200C:417A")).toBe("2001:db8:0:0::/64");
+    expect(clientNetwork("::1")).toBe("0:0:0:0::/64");
+    expect(clientNetwork("::ffff:198.51.100.4")).toBe("198.51.100.4");
+    expect(clientNetwork("64:ff9b::198.51.100.4")).toBe("64:ff9b:0:0::/64");
+    // Not an address: kept as it is, so it still counts as one client.
+    for (const odd of ["2001:db8::1::2", "2001:db8:1:2:3:4:5:6:7", "fe80::1%eth0", "::ffff:300.1.1.1", "not-an-ip"]) {
+      expect(clientNetwork(odd)).toBe(odd.toLowerCase());
+    }
   });
 
   it("counts only accepted answers", async () => {

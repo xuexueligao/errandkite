@@ -27,7 +27,7 @@ import {
 } from "./db.js";
 import type { Env } from "./env.js";
 import { kiteMoneyParser } from "./kite.js";
-import { ANSWER_LIMITS, rateKey, recordHits, retryAfter, type RateLimit } from "./ratelimit.js";
+import { ANSWER_LIMITS, clientNetwork, rateKey, recordHits, retryAfter, type RateLimit } from "./ratelimit.js";
 import { escrowReport, escrowView, usageStats } from "./stats.js";
 import { hashToken, newAnswerId, newBountyId, newManageToken } from "./tokens.js";
 import { advanceTransfer, type TokenTransfers } from "./transfers.js";
@@ -322,10 +322,11 @@ export function createApp(deps: AppDeps = {}) {
 
     // Limits per client IP and per payout address. Cloudflare always sets
     // CF-Connecting-IP; without it (local tools) only the address limit applies.
+    // An IPv6 client is counted by its /64, which it can rotate addresses within.
     const createdAt = now();
     const ip = c.req.header("CF-Connecting-IP");
     const hits: { limit: RateLimit; key: string }[] = [{ limit: ANSWER_LIMITS.address, key: await rateKey(parsed.value.payoutAddress) }];
-    if (ip) hits.push({ limit: ANSWER_LIMITS.ip, key: await rateKey(ip) });
+    if (ip) hits.push({ limit: ANSWER_LIMITS.ip, key: await rateKey(clientNetwork(ip)) });
     for (const hit of hits) {
       const wait = await retryAfter(c.env.DB, hit.limit, hit.key, createdAt);
       if (wait > 0) {
