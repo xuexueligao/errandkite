@@ -2,7 +2,7 @@ import type { PaymentPayload, PaymentRequirements, VerifyResponse } from "@x402/
 import { getAddress, verifyTypedData, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { ErrandkiteClient, ErrandkiteError, MAX_STATUS_LOOKUPS, MemoryTokenStore, usdToUnits } from "../mcp/client.ts";
+import { ANSWER_PAGE_CHARS, ErrandkiteClient, ErrandkiteError, MAX_STATUS_LOOKUPS, MemoryTokenStore, usdToUnits } from "../mcp/client.ts";
 import { makeApp } from "./helpers.js";
 
 // A throwaway key for tests only (never funded).
@@ -290,6 +290,58 @@ describe("MCP client: managing a bounty", () => {
     expect(bounty).toMatchObject({ status: "paid", payout_to: getAddress(ANSWERER) });
     expect(app.chain!.paid().map((t) => t.amount)).toEqual([usdToUnits("0.10")]);
     expect(await client.getBounty(id)).toMatchObject({ status: "paid", page_url: `${BASE}/bounty?id=${id}` });
+  });
+
+  it("pages long answers so each get_answers result stays small enough for an MCP client", async () => {
+    // 50 answers of 2,000 Chinese characters: about 100,000 characters in one
+    // tool result. Claude Code moves a result over 50,000 characters (or 25,000
+    // tokens) out of the conversation into a file the agent has to read.
+    const { app, client } = setup();
+    const { id } = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    for (let i = 1; i <= 50; i++) {
+      const res = await app.request(`/api/bounties/${id}/answers`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ answer: `第${i}个回答：${"能".repeat(1990)}`, payout_address: `0x${(0xb000 + i).toString(16).padStart(40, "0")}` }),
+      });
+      expect(res.status).toBe(201);
+    }
+
+    expect(JSON.stringify(await client.getAnswers(id)).length).toBeGreaterThan(50_000);
+
+    const seen: string[] = [];
+    let offset: number | null = 0;
+    let pages = 0;
+    while (offset !== null) {
+      const page = await client.answersPage(id, offset);
+      pages++;
+      expect(page.total_answers).toBe(50);
+      expect(page.offset).toBe(offset);
+      expect(page.answers.reduce((n, a) => n + [...a.answer].length, 0)).toBeLessThanOrEqual(ANSWER_PAGE_CHARS);
+      expect(JSON.stringify(page).length).toBeLessThan(20_000); // shown inline
+      if (page.next_offset !== null) expect(page.note).toContain(`offset ${page.next_offset}`);
+      seen.push(...page.answers.map((a) => a.id));
+      offset = page.next_offset;
+    }
+    expect(pages).toBeGreaterThan(1);
+    // Every answer exactly once, oldest first.
+    expect(seen).toEqual((await client.getAnswers(id)).answers.map((a) => a.id));
+    expect(new Set(seen).size).toBe(50);
+  });
+
+  it("returns a short list of answers in one page, and nothing past the end", async () => {
+    const { app, client } = setup();
+    const { id } = await client.postBounty({ question: QUESTION, reward_usd: "0.10" });
+    await app.request(`/api/bounties/${id}/answers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ answer: "Yes, 3 s on 4G.", payout_address: ANSWERER }),
+    });
+    const page = await client.answersPage(id);
+    expect(page).toMatchObject({ total_answers: 1, offset: 0, next_offset: null });
+    expect(page.answers).toHaveLength(1);
+    expect(page).not.toHaveProperty("note");
+    expect(await client.answersPage(id, 5)).toMatchObject({ answers: [], next_offset: null, total_answers: 1 });
   });
 
   it("cancels an unanswered bounty for a refund", async () => {

@@ -62,6 +62,16 @@ export interface ClientOptions {
 
 /** list_my_bounties looks up the status of at most this many bounties, newest first. */
 export const MAX_STATUS_LOOKUPS = 50;
+
+/**
+ * Answer text per get_answers page, in characters. A bounty takes up to 50
+ * answers of up to 2,000 characters, about 100,000 in all. Claude Code does
+ * not show a tool result over 50,000 characters or 25,000 tokens in the
+ * conversation; it saves it to a file the agent has to read back, and the
+ * whole dump lands in the agent's context at once. Pages of this size are
+ * shown inline (Chinese text is about a token a character).
+ */
+export const ANSWER_PAGE_CHARS = 12_000;
 /** Status lookups run this many at a time. */
 const LOOKUP_CONCURRENCY = 5;
 
@@ -293,6 +303,34 @@ export class ErrandkiteClient {
     const res = await this.call(`/api/bounties/${encodeURIComponent(id)}/answers`, { headers: this.ownerHeaders(saved) });
     if (res.status !== 200) this.fail(res.status, res.body);
     return res.body as { bounty_status: string; accepted_answer_id: string | null; answers: { id: string; answer: string; payout_address: string; created_at: number; accepted: boolean }[] };
+  }
+
+  /**
+   * One page of the answers, oldest first, starting at `offset`: as many as
+   * fit in ANSWER_PAGE_CHARS of answer text, and always at least one.
+   * Answers are only ever added, so offsets stay valid between calls.
+   */
+  async answersPage(id: string, offset = 0) {
+    const all = await this.getAnswers(id);
+    const answers: typeof all.answers = [];
+    let chars = 0;
+    for (const answer of all.answers.slice(offset)) {
+      const length = [...answer.answer].length;
+      if (answers.length > 0 && chars + length > ANSWER_PAGE_CHARS) break;
+      answers.push(answer);
+      chars += length;
+    }
+    const next = offset + answers.length;
+    const more = next < all.answers.length;
+    return {
+      bounty_status: all.bounty_status,
+      accepted_answer_id: all.accepted_answer_id,
+      total_answers: all.answers.length,
+      offset,
+      answers,
+      next_offset: more ? next : null,
+      ...(more ? { note: `Showing answers ${offset + 1} to ${next} of ${all.answers.length}. Call get_answers with offset ${next} for the rest before you decide.` } : {}),
+    };
   }
 
   async acceptAnswer(id: string, answerId: string) {
