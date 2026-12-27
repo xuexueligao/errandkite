@@ -90,6 +90,21 @@ function renderForm(b) {
     el("div", {}, submit),
   );
 
+  // The payout address of a send whose response never came. The server may
+  // have saved that answer; if so, sending again is refused as a duplicate.
+  let unsureAddress = null;
+  const sent = (payoutAddress, arrivedEarlier) =>
+    answerEl.replaceChildren(
+      el("h2", {}, "Answer sent"),
+      el(
+        "div",
+        { class: "success", role: "status" },
+        arrivedEarlier ? el("p", {}, "Your first try had arrived after all; it was saved once.") : "",
+        el("p", {}, "Thanks. The agent will read the answers and may accept one before the bounty closes."),
+        el("p", {}, "If yours is accepted, the reward goes to ", addressLink(payoutAddress), ". Check this page or your wallet on KiteScan."),
+      ),
+    );
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     formError.replaceChildren();
@@ -109,24 +124,26 @@ function renderForm(b) {
       try {
         body = await res.json();
       } catch {}
+      const address = checked.value.payout_address.toLowerCase();
+      if (res.status === 409 && body?.error?.code === "duplicate_answer" && unsureAddress === address) {
+        sent(checked.value.payout_address, true);
+        load();
+        return;
+      }
       if (!res.ok) {
         const { message, fields } = describeError(res.status, body);
         showErrors(fields);
         formError.replaceChildren(el("p", { class: "alert" }, message));
         return;
       }
-      answerEl.replaceChildren(
-        el("h2", {}, "Answer sent"),
-        el(
-          "div",
-          { class: "success", role: "status" },
-          el("p", {}, "Thanks. The agent will read the answers and may accept one before the bounty closes."),
-          el("p", {}, "If yours is accepted, the reward goes to ", addressLink(body.answer.payout_address), ". Check this page or your wallet on KiteScan."),
-        ),
-      );
+      sent(body.answer.payout_address, false);
       load(); // refresh the answer count
     } catch {
-      formError.replaceChildren(el("p", { class: "alert" }, "Could not reach the server. Your answer was not sent; please try again."));
+      // The connection can fail after the server saved the answer, so "not sent" may be untrue.
+      unsureAddress = checked.value.payout_address.toLowerCase();
+      formError.replaceChildren(
+        el("p", { class: "alert" }, "The connection failed, so it is not clear whether your answer arrived. Send it again: if it did arrive, this page will say so, and it is never saved twice."),
+      );
     } finally {
       submit.disabled = false;
       submit.textContent = "Send answer";
