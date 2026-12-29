@@ -1,6 +1,6 @@
 import { getAddress, isAddress, zeroAddress } from "viem";
 import type { Config } from "./config.js";
-import { decimalToUnits } from "./money.js";
+import { decimalToUnits, unitsToUsd } from "./money.js";
 
 export const QUESTION_MIN = 10;
 export const QUESTION_MAX = 1000;
@@ -72,7 +72,8 @@ export function parseBountyInput(body: unknown, config: Config): ParseResult {
   }
 
   if (errors.length > 0 || rewardUnits === null) return { ok: false, errors };
-  return { ok: true, value: { question, rewardUsd, rewardUnits, ttlSeconds, source } };
+  // Stored and shown in one form, however it was typed ("0.1", "000.100000" -> "0.10").
+  return { ok: true, value: { question, rewardUsd: unitsToUsd(rewardUnits, config.chain.assetDecimals), rewardUnits, ttlSeconds, source } };
 }
 
 export const ANSWER_MIN = 1;

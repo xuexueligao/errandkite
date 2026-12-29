@@ -52,6 +52,15 @@ describe("parseBountyInput", () => {
     });
   });
 
+  it("writes the reward the same way however it was typed", () => {
+    // The reward text was stored and shown as typed: the same 0.1 pieUSD
+    // appeared as "0.1", "0.100000" or "000.1" on public pages and in the API.
+    for (const [typed, shown] of [["0.1", "0.10"], ["0.10", "0.10"], ["0.100000000000000000", "0.10"], ["000.1", "0.10"], ["00.5", "0.50"], ["1", "1.00"], ["1.000", "1.00"], ["0.123", "0.123"], ["0.012500", "0.0125"], ["0.01", "0.01"]] as const) {
+      const result = parseBountyInput({ ...valid, reward_usd: typed }, config);
+      expect(result.ok && result.value.rewardUsd, typed).toBe(shown);
+    }
+  });
+
   it("accepts the reward and ttl bounds exactly", () => {
     for (const [reward, ttl] of [["0.01", TTL_MIN_SECONDS], ["1", TTL_MAX_SECONDS], ["1.000", TTL_MAX_SECONDS]] as const) {
       expect(parseBountyInput({ ...valid, reward_usd: reward, ttl_seconds: ttl }, config).ok, reward).toBe(true);

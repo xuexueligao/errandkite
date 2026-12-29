@@ -12,6 +12,16 @@ export function decimalToUnits(value: string, decimals: number): bigint | null {
   return BigInt(whole + fraction.padEnd(decimals, "0"));
 }
 
+/**
+ * A USD amount as people read it: no leading zeros, at least two decimals and
+ * no trailing zeros past them. 100000000000000000n (18 decimals) -> "0.10",
+ * 10n ** 18n -> "1.00", 12500000000000000n -> "0.0125".
+ */
+export function unitsToUsd(units: bigint, decimals: number): string {
+  const [whole, fraction = ""] = unitsToDecimal(units, decimals).split(".");
+  return `${whole}.${fraction.padEnd(2, "0")}`;
+}
+
 /** Formats base units as a plain decimal string without trailing zeros, e.g. 100000000000000000n -> "0.1". */
 export function unitsToDecimal(units: bigint, decimals: number): string {
   const negative = units < 0n;

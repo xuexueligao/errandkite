@@ -83,6 +83,19 @@ describe("POST /v1/bounties with an invalid body", () => {
 });
 
 describe("POST /v1/bounties with payment", () => {
+  it("stores and shows the reward in one form, and charges exactly that amount", async () => {
+    const { request } = makeApp();
+    const typed = { ...bounty, reward_usd: "000.100000" };
+    const header = await challenge(request, typed);
+    const res = await request("/v1/bounties", postJson(typed, { "PAYMENT-SIGNATURE": paymentHeaderFor(header) }));
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { id: string; reward_usd: string; reward_units: string };
+    expect(body).toMatchObject({ reward_usd: "0.10", reward_units: "100000000000000000" });
+    expect(JSON.parse(atob(header!)).accepts[0].amount).toBe("100000000000000000");
+    const page = (await (await request(`/api/bounties/${body.id}`)).json()) as { bounty: { reward_usd: string } };
+    expect(page.bounty.reward_usd).toBe("0.10");
+  });
+
   it("opens the bounty after settlement and returns the manage token once", async () => {
     const { request, facilitator } = makeApp();
     const res = await postPaid(request);
