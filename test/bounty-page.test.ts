@@ -84,6 +84,28 @@ async function openPage(posts: Reply[]) {
 const lost: Reply = () => {
   throw new TypeError("Failed to fetch");
 };
+describe("bounty page after expiry", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("says the bounty expired and will be refunded while the API still reports it answered", async () => {
+    vi.useFakeTimers({ now: NOW * 1000, toFake: ["Date"] });
+    const byId: Record<string, FakeNode> = { bounty: new FakeNode("div"), answer: new FakeNode("section") };
+    vi.stubGlobal("document", { title: "", getElementById: (k: string) => byId[k], createElement: (t: string) => new FakeNode(t), createTextNode: (t: string) => t });
+    vi.stubGlobal("location", { search: `?id=${ID}` });
+    vi.stubGlobal("fetch", async () => Response.json({ bounty: { ...bounty, status: "answered", answer_count: 2, expires_at: NOW - 120 } }));
+    vi.resetModules();
+    await import("../public/bounty.js");
+    await vi.waitFor(() => expect(byId.answer.textContent).not.toBe(""));
+    expect(byId.bounty.textContent).toContain("Expired");
+    expect(byId.bounty.textContent).not.toContain("Answered");
+    expect(byId.answer.textContent).toMatch(/expired without an accepted answer.*refunded/);
+    expect(byId.answer.find("form")).toBeUndefined();
+  });
+});
+
 const duplicate: Reply = () => Response.json({ error: { code: "duplicate_answer", message: "This address already answered this bounty." } }, { status: 409 });
 
 describe("bounty page answer form", () => {

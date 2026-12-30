@@ -23,6 +23,16 @@ export function canAnswer(bounty, nowSeconds) {
   return ANSWERABLE.has(bounty.status) && bounty.expires_at > nowSeconds;
 }
 
+/** True between expires_at and the cron run (every 5 minutes) that starts the refund. */
+export function expiredUnswept(bounty, nowSeconds) {
+  return ANSWERABLE.has(bounty.status) && bounty.expires_at <= nowSeconds;
+}
+
+/** The label to show for a bounty now: one past its expiry no longer reads as open. */
+export function bountyLabel(bounty, nowSeconds) {
+  return expiredUnswept(bounty, nowSeconds) ? { text: "Expired", tone: "muted" } : statusLabel(bounty.status);
+}
+
 /** The longest a bounty takes answers (the API's ttl_seconds limit, 72 hours). */
 export const MAX_TTL_SECONDS = 72 * 60 * 60;
 

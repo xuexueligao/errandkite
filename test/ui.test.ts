@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import bountyJs from "../public/bounty.js?raw";
 import listJs from "../public/list.js?raw";
 import uiJs from "../public/ui.js?raw";
-import { canAnswer, describeError, fetchJson, h, shortHex, statusLabel, timeAgo, timeLeft, validateAnswerForm, payerRecordText } from "../public/ui.js";
+import { bountyLabel, canAnswer, describeError, fetchJson, h, shortHex, statusLabel, timeAgo, timeLeft, validateAnswerForm, payerRecordText } from "../public/ui.js";
 import { makeApp, paymentHeaderFor, postJson } from "./helpers.js";
 
 const NOW = 1_800_000_000;
@@ -48,6 +48,19 @@ describe("page helpers", () => {
   it("labels every public status", () => {
     for (const status of ["open", "answered", "accepting", "paid", "refunding", "refunded"]) expect(statusLabel(status).text).not.toBe(status);
     expect(statusLabel("weird")).toEqual({ text: "weird", tone: "muted" });
+  });
+
+  // The cron moves an expired bounty to refunding every 5 minutes. Until then
+  // the API still says open or answered, and the pages showed a green "Open"
+  // next to a closing time in the past and no answer form.
+  it("labels a bounty past its expiry as expired, whatever status the cron has not changed yet", () => {
+    for (const status of ["open", "answered"]) {
+      expect(bountyLabel({ status, expires_at: NOW + 60 }, NOW)).toEqual(statusLabel(status));
+      expect(bountyLabel({ status, expires_at: NOW }, NOW)).toEqual({ text: "Expired", tone: "muted" });
+    }
+    for (const status of ["accepting", "paid", "refunding", "refunded"]) {
+      expect(bountyLabel({ status, expires_at: NOW - 60 }, NOW)).toEqual(statusLabel(status));
+    }
   });
 
   it("validates the answer form before sending", () => {

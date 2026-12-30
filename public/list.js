@@ -1,4 +1,4 @@
-import { canAnswer, fetchJson, formatReward, h, shouldLoadOlderForAnswerable, statusLabel, timeAgo, timeLeft } from "./ui.js";
+import { bountyLabel, canAnswer, fetchJson, formatReward, h, shouldLoadOlderForAnswerable, timeAgo, timeLeft } from "./ui.js";
 
 const PAGE = 50;
 const listEl = document.getElementById("bounties");
@@ -14,8 +14,8 @@ let loading = false;
 const el = (tag, attrs, ...children) => h(document, tag, attrs, ...children);
 
 function card(b) {
-  const label = statusLabel(b.status);
   const t = now();
+  const label = bountyLabel(b, t);
   const answers = `${b.answer_count} answer${b.answer_count === 1 ? "" : "s"}`;
   return el(
     "li",

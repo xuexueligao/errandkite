@@ -1,14 +1,15 @@
 import {
   addressUrl,
+  bountyLabel,
   canAnswer,
   describeError,
+  expiredUnswept,
   fetchJson,
   formatReward,
   h,
   MAX_ANSWER_CHARS,
   payerRecordText,
   shortHex,
-  statusLabel,
   timeAgo,
   timeLeft,
   txUrl,
@@ -30,7 +31,7 @@ function fact(term, ...value) {
 
 function renderBounty(b) {
   const t = now();
-  const label = statusLabel(b.status);
+  const label = bountyLabel(b, t);
   document.title = `${b.question.slice(0, 60)} · Errandkite`;
   const facts = [
     ...fact("Reward", el("span", { class: "reward" }, formatReward(b.reward_usd))),
@@ -53,7 +54,8 @@ function closedNotice(b) {
     refunding: "The bounty closed without an accepted answer and is being refunded.",
     refunded: "The bounty closed without an accepted answer and was refunded.",
   }[b.status];
-  return el("p", { class: "note" }, reason ?? "This bounty no longer takes answers.");
+  const expired = expiredUnswept(b, now()) ? "This bounty expired without an accepted answer. The reward will be refunded to the poster." : null;
+  return el("p", { class: "note" }, reason ?? expired ?? "This bounty no longer takes answers.");
 }
 
 function renderForm(b) {
