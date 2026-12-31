@@ -15,6 +15,7 @@ import {
   insertAnswer,
   insertPendingBounty,
   listAnswers,
+  listAnswerableBounties,
   listPublicBounties,
   markAccepting,
   markCancelled,
@@ -28,6 +29,7 @@ import {
 import type { Env } from "./env.js";
 import { kiteMoneyParser } from "./kite.js";
 import { ANSWER_LIMITS, clientNetwork, rateKey, recordHits, retryAfter, type RateLimit } from "./ratelimit.js";
+import { bountyFeed, FEED_LIMIT } from "./feed.js";
 import { escrowReport, escrowView, usageStats } from "./stats.js";
 import { hashToken, newAnswerId, newBountyId, newManageToken } from "./tokens.js";
 import { advanceTransfer, type TokenTransfers } from "./transfers.js";
@@ -273,6 +275,15 @@ export function createApp(deps: AppDeps = {}) {
     const rows = await listPublicBounties(c.env.DB, { status: status as BountyStatus | undefined, limit, before: beforeRaw ? Number(beforeRaw) : undefined, beforeId });
     const last = rows.length === limit ? rows[rows.length - 1] : null;
     return c.json({ bounties: rows.map(publicBounty), next_before: last?.created_at ?? null, next_before_id: last?.id ?? null });
+  });
+
+  // Atom feed for people who follow new bounties in a feed reader.
+  app.get("/feed.xml", async (c) => {
+    const at = now();
+    const rows = await listAnswerableBounties(c.env.DB, at, FEED_LIMIT);
+    c.header("Content-Type", "application/atom+xml; charset=utf-8");
+    c.header("Cache-Control", "public, max-age=60");
+    return c.body(bountyFeed(new URL(c.req.url).origin, rows, c.get("config").chain.assetSymbol, at));
   });
 
   app.get("/api/bounties/:id", async (c) => {

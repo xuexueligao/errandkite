@@ -129,6 +129,19 @@ export async function payerRecord(db: D1Database, payer: string): Promise<PayerR
   return { accepted: row?.accepted ?? 0, refunded: row?.refunded ?? 0 };
 }
 
+/** Bounties that still take answers (open or answered, not expired), newest first. */
+export async function listAnswerableBounties(db: D1Database, now: number, limit: number): Promise<BountyWithCount[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT b.*, (SELECT COUNT(*) FROM answers a WHERE a.bounty_id = b.id) AS answer_count
+       FROM bounties b WHERE b.status IN ('open', 'answered') AND b.expires_at > ?
+       ORDER BY b.created_at DESC, b.id DESC LIMIT ?`,
+    )
+    .bind(now, limit)
+    .all<BountyWithCount>();
+  return results;
+}
+
 export async function listPublicBounties(
   db: D1Database,
   options: { status?: BountyStatus; limit: number; before?: number; beforeId?: string },
