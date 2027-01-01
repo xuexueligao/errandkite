@@ -15,7 +15,6 @@ import {
   insertAnswer,
   insertPendingBounty,
   listAnswers,
-  listAnswerableBounties,
   listPublicBounties,
   markAccepting,
   markCancelled,
@@ -263,6 +262,10 @@ export function createApp(deps: AppDeps = {}) {
     if (status !== undefined && !PUBLIC_STATUSES.includes(status as BountyStatus)) {
       return c.json(errorBody("invalid_request", `status must be one of ${PUBLIC_STATUSES.join(", ")}`), 400);
     }
+    // answerable=1: only bounties still taking answers, so a reader need not page through closed ones.
+    const answerableRaw = c.req.query("answerable");
+    if (answerableRaw !== undefined && answerableRaw !== "1") return c.json(errorBody("invalid_request", "answerable must be 1 when given"), 400);
+    if (answerableRaw !== undefined && status !== undefined) return c.json(errorBody("invalid_request", "use either status or answerable, not both"), 400);
     const limitRaw = c.req.query("limit") ?? "20";
     const limit = Number(limitRaw);
     if (!/^\d+$/.test(limitRaw) || limit < 1 || limit > 100) return c.json(errorBody("invalid_request", "limit must be 1 to 100"), 400);
@@ -272,7 +275,13 @@ export function createApp(deps: AppDeps = {}) {
     if (beforeId !== undefined && (beforeRaw === undefined || !/^bty_[0-9a-f]{32}$/.test(beforeId))) {
       return c.json(errorBody("invalid_request", "before_id must be a bounty id and comes with before"), 400);
     }
-    const rows = await listPublicBounties(c.env.DB, { status: status as BountyStatus | undefined, limit, before: beforeRaw ? Number(beforeRaw) : undefined, beforeId });
+    const rows = await listPublicBounties(c.env.DB, {
+      status: status as BountyStatus | undefined,
+      answerableAt: answerableRaw === undefined ? undefined : now(),
+      limit,
+      before: beforeRaw ? Number(beforeRaw) : undefined,
+      beforeId,
+    });
     const last = rows.length === limit ? rows[rows.length - 1] : null;
     return c.json({ bounties: rows.map(publicBounty), next_before: last?.created_at ?? null, next_before_id: last?.id ?? null });
   });
@@ -280,7 +289,7 @@ export function createApp(deps: AppDeps = {}) {
   // Atom feed for people who follow new bounties in a feed reader.
   app.get("/feed.xml", async (c) => {
     const at = now();
-    const rows = await listAnswerableBounties(c.env.DB, at, FEED_LIMIT);
+    const rows = await listPublicBounties(c.env.DB, { answerableAt: at, limit: FEED_LIMIT });
     c.header("Content-Type", "application/atom+xml; charset=utf-8");
     c.header("Cache-Control", "public, max-age=60");
     return c.body(bountyFeed(new URL(c.req.url).origin, rows, c.get("config").chain.assetSymbol, at));

@@ -1,4 +1,4 @@
-import { bountyLabel, canAnswer, fetchJson, formatReward, h, shouldLoadOlderForAnswerable, timeAgo, timeLeft } from "./ui.js";
+import { bountyLabel, canAnswer, fetchJson, formatReward, h, timeAgo, timeLeft } from "./ui.js";
 
 const PAGE = 50;
 const listEl = document.getElementById("bounties");
@@ -7,9 +7,10 @@ const escrowEl = document.getElementById("escrow");
 const now = () => Math.floor(Date.now() / 1000);
 
 let filter = "answerable";
-let loaded = []; // every bounty fetched so far, newest first
+let loaded = []; // bounties fetched so far for this filter, newest first
 let nextBefore = null;
 let loading = false;
+let generation = 0; // bumped when the filter changes, so a late reply for the other view is dropped
 
 const el = (tag, attrs, ...children) => h(document, tag, attrs, ...children);
 
@@ -38,6 +39,7 @@ function card(b) {
 
 function render() {
   const t = now();
+  // The server already filters; a bounty can still expire while the page is open.
   const shown = filter === "answerable" ? loaded.filter((b) => canAnswer(b, t)) : loaded;
   listEl.removeAttribute("aria-busy");
   if (shown.length === 0) {
@@ -45,10 +47,8 @@ function render() {
       el(
         "div",
         { class: "state", role: "status" },
-        filter === "answerable" && loaded.length > 0
-          ? loading
-            ? "Looking through older bounties for one that still takes answers…"
-            : "No bounty is taking answers right now. Check back later, or look at all bounties."
+        filter === "answerable"
+          ? "No bounty is taking answers right now. Check back later, or look at all bounties."
           : "No bounties yet. When an agent posts one, it shows up here.",
       ),
     );
@@ -68,7 +68,8 @@ function renderError(message) {
 }
 
 async function load(reset = false) {
-  if (loading) return;
+  if (loading && !reset) return;
+  const mine = reset ? ++generation : generation;
   loading = true;
   if (reset) {
     loaded = [];
@@ -82,18 +83,19 @@ async function load(reset = false) {
   }
   try {
     const query = new URLSearchParams({ limit: String(PAGE) });
+    if (filter === "answerable") query.set("answerable", "1");
     if (nextBefore !== null) {
       query.set("before", String(nextBefore.at));
       query.set("before_id", nextBefore.id);
     }
     const body = await fetchJson(`/api/bounties?${query}`);
+    if (mine !== generation) return;
     loaded = loaded.concat(body.bounties);
     nextBefore = body.next_before === null ? null : { at: body.next_before, id: body.next_before_id };
     loading = false;
-    // The newest page may hold only closed bounties while an older one still takes answers.
-    if (filter === "answerable" && shouldLoadOlderForAnswerable(loaded, nextBefore !== null, now())) return load();
     render();
   } catch (err) {
+    if (mine !== generation) return;
     loading = false;
     if (loaded.length === 0) renderError(err.message);
     else {
@@ -124,8 +126,7 @@ for (const button of document.querySelectorAll("[data-filter]")) {
   button.addEventListener("click", () => {
     filter = button.dataset.filter;
     for (const b of document.querySelectorAll("[data-filter]")) b.setAttribute("aria-pressed", String(b === button));
-    if (filter === "answerable" && !loading && shouldLoadOlderForAnswerable(loaded, nextBefore !== null, now())) load();
-    else render();
+    load(true);
   });
 }
 

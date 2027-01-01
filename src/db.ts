@@ -129,24 +129,14 @@ export async function payerRecord(db: D1Database, payer: string): Promise<PayerR
   return { accepted: row?.accepted ?? 0, refunded: row?.refunded ?? 0 };
 }
 
-/** Bounties that still take answers (open or answered, not expired), newest first. */
-export async function listAnswerableBounties(db: D1Database, now: number, limit: number): Promise<BountyWithCount[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT b.*, (SELECT COUNT(*) FROM answers a WHERE a.bounty_id = b.id) AS answer_count
-       FROM bounties b WHERE b.status IN ('open', 'answered') AND b.expires_at > ?
-       ORDER BY b.created_at DESC, b.id DESC LIMIT ?`,
-    )
-    .bind(now, limit)
-    .all<BountyWithCount>();
-  return results;
-}
-
 export async function listPublicBounties(
   db: D1Database,
-  options: { status?: BountyStatus; limit: number; before?: number; beforeId?: string },
+  // answerableAt: only bounties still taking answers at that time (open or answered, not expired).
+  options: { status?: BountyStatus; answerableAt?: number; limit: number; before?: number; beforeId?: string },
 ): Promise<BountyWithCount[]> {
-  const statuses = options.status ? [options.status] : [...PUBLIC_STATUSES];
+  const statuses = options.answerableAt !== undefined ? ["open", "answered"] : options.status ? [options.status] : [...PUBLIC_STATUSES];
+  const expiry = options.answerableAt !== undefined ? " AND b.expires_at > ?" : "";
+  const expiryArgs = options.answerableAt !== undefined ? [options.answerableAt] : [];
   const placeholders = statuses.map(() => "?").join(", ");
   const before = options.before ?? Number.MAX_SAFE_INTEGER;
   // The cursor is the (created_at, id) of the last row, matching the sort order.
@@ -157,10 +147,10 @@ export async function listPublicBounties(
   const { results } = await db
     .prepare(
       `SELECT b.*, (SELECT COUNT(*) FROM answers a WHERE a.bounty_id = b.id) AS answer_count
-       FROM bounties b WHERE b.status IN (${placeholders}) AND ${cursor}
+       FROM bounties b WHERE b.status IN (${placeholders})${expiry} AND ${cursor}
        ORDER BY b.created_at DESC, b.id DESC LIMIT ?`,
     )
-    .bind(...statuses, ...cursorArgs, options.limit)
+    .bind(...statuses, ...expiryArgs, ...cursorArgs, options.limit)
     .all<BountyWithCount>();
   return results;
 }
